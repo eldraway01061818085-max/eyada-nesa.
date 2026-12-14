@@ -296,15 +296,40 @@ function VoiceAssistant({ isOwner, appointments, members, onNavigate, onRefresh,
   const recognitionRef = useRef(null)
   const say = text => { if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') { window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.lang = 'ar-EG'; window.speechSynthesis.speak(utterance) } }
   useEffect(() => () => { try { recognitionRef.current?.abort() } catch {} }, [])
-  const interpret = (raw, confidence) => {
+  const interpret = async (raw, confidence) => {
     const text = normalizeVoiceText(raw); setHeard(raw)
     if (!text) { setMessage('لم أسمع أمرًا واضحًا. جرّب مرة أخرى.'); return }
     if (typeof confidence === 'number' && confidence > 0 && confidence < 0.78) { setMessage('درجة وضوح الصوت منخفضة؛ لن أنفذ شيئًا. أعد الأمر بوضوح.'); return }
-    if (/(ايه عندي النهارده|مواعيد النهارده|حجوزات النهارده|اعرض حجوزات اليوم|اعرض مواعيد اليوم)/.test(text)) {
-      const todays = appointments.filter(a => a.appointment_date === today())
-      if (!todays.length) { const reply = 'لا توجد حجوزات مسجلة لك اليوم.'; setMessage(reply); say(reply); return }
-      const lines = todays.map((a,i) => { const patient = a.patients?.full_name || 'اسم غير متاح'; const time = a.appointment_time ? String(a.appointment_time).slice(0,5) : 'من غير وقت محدد'; const doctor = members.find(m => m.user_id === a.doctor_id); const doctorName = doctor?.doctor_name || doctor?.full_name; return (i+1)+'. '+patient+'، الساعة '+time+(doctorName ? '، عند '+doctorName : '') })
-      const reply = 'عندك '+todays.length+' حجز اليوم: '+lines.join('؛ '); setMessage(reply); say(reply); return
+    if (/(ايه عندنا النهارده|ايه عندي النهارده|مواعيد النهارده|حجوزات النهارده|اعرض حجوزات اليوم|اعرض مواعيد اليوم)/.test(text)) {
+      if (!supabase) { const reply = 'الاتصال بقاعدة بيانات العيادة غير متاح الآن.'; setMessage(reply); say(reply); return }
+      setMessage('براجع جدول حجوزات النهارده…')
+      try {
+        // Read only the public-facing appointment summary fields needed for the spoken schedule.
+        // Supabase Row Level Security still applies to the signed-in clinic member.
+        const { data: todays, error } = await supabase
+          .from('appointments')
+          .select('appointment_date, appointment_time, doctor_id, patients(full_name)')
+          .eq('appointment_date', today())
+          .order('appointment_time')
+          .limit(200)
+        if (error) throw error
+        if (!todays?.length) { const reply = 'لا توجد حجوزات مسجلة لك اليوم.'; setMessage(reply); say(reply); return }
+        const lines = todays.map((a,i) => {
+          const patient = a.patients?.full_name || 'اسم غير متاح'
+          const time = a.appointment_time ? String(a.appointment_time).slice(0,5) : 'من غير وقت محدد'
+          const doctor = members.find(m => m.user_id === a.doctor_id)
+          const doctorName = doctor?.doctor_name || doctor?.full_name
+          return (i+1)+'. '+patient+'، الساعة '+time+(doctorName ? '، عند '+doctorName : '')
+        })
+        const reply = 'عندنا '+todays.length+' حجز النهارده: '+lines.join('؛ ')
+        setMessage(reply)
+        say(reply)
+      } catch (error) {
+        const reply = 'تعذر تحميل جدول اليوم. تأكد من اتصال الإنترنت وصلاحية حسابك، ثم حاول مرة أخرى.'
+        setMessage(reply)
+        say(reply)
+      }
+      return
     }
     const createMatch = text.match(/^ضيف حجز(?: جديد)?(?: يوم)? (النهارده|اليوم|بكره|غدا|بعد بكره|\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{4})?) عند (?:الدكتور|دكتور) (.+)$/)
     if (createMatch) {
