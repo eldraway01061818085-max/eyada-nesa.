@@ -205,7 +205,7 @@ export default function App() {
       : section === 'finance' && isOwner ? <section className="panel"><h2>الحسابات</h2><div className="stats"><Stat label="إجمالي قيمة الكشوفات والإجراءات" value={money(total) + ' ج.م'} /><Stat label="إجمالي المدفوعات" value={money(paid) + ' ج.م'} /></div><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>النوع</th><th>التفاصيل</th><th>القيمة</th><th>التاريخ</th></tr></thead><tbody>{finance.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.entry_type === 'payment' ? 'دفعة' : x.entry_type === 'procedure' ? 'إجراء' : 'كشف'}</td><td>{x.description || '—'}</td><td>{money(x.amount)} ج.م</td><td>{dateLabel(x.entry_date)}</td></tr>)}</tbody></table></div></section>
       : <section className="panel"><h2>التقارير</h2><div className="stats"><Stat label="ملفات المريضات" value={patients.length} /><Stat label="الزيارات المسجلة" value={visits.length} /><Stat label="الإجراءات" value={procedures.length} />{isOwner && <Stat label="المدفوعات المسجلة" value={money(paid) + ' ج.م'} />}</div><p className="muted">الأرقام المعروضة تخص السجلات التي يستطيع هذا الحساب الوصول إليها. يمكن طباعة الصفحة من قائمة المتصفح.</p><button className="secondary" onClick={() => window.print()}>طباعة التقرير</button></section>}
     </main>
-    <AssistantVoice supabase={supabase} open={assistantOpen} onToggle={() => setAssistantOpen(v => !v)} onSaved={async () => { await loadData(); setSection("patients"); setQuery(""); setSelected(null) }} />
+    <AssistantVoice supabase={supabase} open={assistantOpen} onToggle={() => setAssistantOpen(v => !v)} onSaved={async (savedPatient) => { await loadData(); setPatients(current => current.some(p => p.id === savedPatient.id) ? current : [{ ...savedPatient, section: "women", assigned_doctor_id: user.id }, ...current]); setSection("patients"); setQuery(""); setSelected(null) }} />
     {form && <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />}
   </div>
 }
@@ -303,9 +303,18 @@ function AssistantVoice({ supabase, open, onToggle, onSaved }) {
           }))
         }
         if (rpcError) throw rpcError
-        if (!data?.success) throw new Error('قاعدة البيانات لم تؤكد حفظ الملف. لم أعرض رسالة نجاح.')
+        if (!data?.success || !data?.patient_id) throw new Error('قاعدة البيانات لم ترجع رقمًا مؤكدًا للملف. لم يتم اعتماد العملية.')
         if (pendingAction.action_type === 'create_patient' || data?.patient_created) {
-          await onSaved?.()
+          const { data: savedPatient, error: verifyError } = await supabase
+            .from('patients')
+            .select('id,file_number,full_name')
+            .eq('id', data.patient_id)
+            .maybeSingle()
+          if (verifyError) throw verifyError
+          if (!savedPatient || Number(savedPatient.file_number) !== Number(data.file_number)) {
+            throw new Error('قاعدة البيانات لم تُظهر الملف بعد الحفظ. لم أعتبر العملية ناجحة؛ حدّث الصفحة أو راجع صلاحيات عرض الملفات.')
+          }
+          await onSaved?.(savedPatient)
         }
         const successText = pendingAction.action_type === 'create_patient'
           ? `تم إنشاء ملف المريضة ${data.patient_name} برقم ${data.file_number}.`
