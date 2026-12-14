@@ -97,19 +97,36 @@ export default function App() {
   async function signOut() { await supabase.auth.signOut(); setSelected(null); setMember(null) }
 
   async function savePatient(e) {
-    e.preventDefault(); setBusy(true); setError('')
-    const payload = { full_name: form.full_name.trim(), phone: form.phone.trim() || null, section: form.section, notes: form.notes.trim() || null, next_visit_date: form.next_visit_date || null }
-    if (!payload.full_name) { setError('اكتب اسم المريضة'); setBusy(false); return }
-    if (form.id) {
-      const { error: e1 } = await supabase.from('patients').update(payload).eq('id', form.id)
-      if (e1) setError(e1.message)
-    } else {
-      payload.assigned_doctor_id = isOwner ? (form.assigned_doctor_id || user.id) : user.id
-      const { error: e1 } = await supabase.from('patients').insert(payload)
-      if (e1) setError(e1.message)
+    e.preventDefault()
+    if (!form) return
+    const fullName = String(form.full_name || '').trim()
+    if (!fullName) { setError('اكتب اسم المريضة'); return }
+    setBusy(true)
+    setError('')
+    try {
+      const payload = {
+        full_name: fullName,
+        phone: String(form.phone || '').trim() || null,
+        section: form.section,
+        notes: String(form.notes || '').trim() || null,
+        next_visit_date: form.next_visit_date || null
+      }
+      let result
+      if (form.id) {
+        result = await supabase.from('patients').update(payload).eq('id', form.id)
+      } else {
+        payload.assigned_doctor_id = isOwner ? (form.assigned_doctor_id || user.id) : user.id
+        result = await supabase.from('patients').insert(payload)
+      }
+      if (result.error) throw result.error
+      setForm(null)
+      await loadData()
+      setNotice('تم حفظ ملف المريضة')
+    } catch (e1) {
+      setError(e1?.message || 'تعذر حفظ ملف المريضة')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
-    if (!error) { setForm(null); await loadData(); setNotice('تم حفظ ملف المريضة') }
   }
 
   async function saveChild(e, kind) {
