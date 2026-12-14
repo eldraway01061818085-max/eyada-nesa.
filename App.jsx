@@ -102,7 +102,8 @@ export default function App() {
     e.preventDefault()
     if (!form) return
     const fullName = String(form.full_name || '').trim()
-    if (!fullName) { setError('اكتب اسم المريضة'); return }\n    if (!form.id && (!String(form.file_number || '').trim() || !/^\\d+$/.test(String(form.file_number)))) { setError('اكتب رقم ملف صحيح'); return }
+    if (!fullName) { setError('اكتب اسم المريضة'); return }
+    if (!form.id && (!String(form.file_number || '').trim() || !/^[0-9]+$/.test(String(form.file_number)))) { setError('اكتب رقم ملف صحيح'); return }
     setBusy(true)
     setError('')
     try {
