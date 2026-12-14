@@ -386,7 +386,8 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
       const ok = await onUpdate(action.id, action.patch)
       if (!ok) { setMessage('لم يكتمل التحديث. راجع رسالة الخطأ.'); return }
     }
-    setMessage('تم إرسال الأمر بعد تأكيدك.')    say('تم إرسال الأمر')
+    setMessage('تم إرسال الأمر بعد تأكيدك.')
+    say('تم إرسال الأمر')
   }
   return <div className="voice-assistant">
     <button type="button" className="voice-start" onClick={listening ? () => recognitionRef.current?.stop() : start} aria-label="تشغيل الأمر الصوتي">{listening ? 'إيقاف الاستماع' : '🎙️ أمر صوتي'}</button>
