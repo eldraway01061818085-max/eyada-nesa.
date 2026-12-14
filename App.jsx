@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase, supabaseReady } from './lib/supabase'
+import { supabase, supabaseReady } from './supabase'
 
 const menu = [
   ['dashboard', 'الرئيسية'],
