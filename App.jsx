@@ -6,7 +6,7 @@ const SECTIONS = [
   ['visits', 'الزيارات القادمة'], ['procedures', 'الإجراءات'],
   ['finance', 'الحسابات'], ['reports', 'التقارير']
 ]
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') }
 const money = n => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n || 0))
 const dateLabel = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ar-EG') : '—'
 const emptyPatient = { full_name: '', phone: '', section: 'pregnancy', notes: '', next_visit_date: '' }
