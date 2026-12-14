@@ -275,7 +275,8 @@ function normalizeVoiceText(value) {
 function parseVoiceAppointmentDate(value) {
   const text = normalizeVoiceText(value)
   const base = new Date()
-  const addDays = n => { const d = new Date(base); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10) }
+  const toLocalISO = d => new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)
+  const addDays = n => { const d = new Date(base); d.setDate(d.getDate()+n); return toLocalISO(d) }
   if (['النهارده','اليوم'].includes(text)) return today()
   if (['بكره','غدا'].includes(text)) return addDays(1)
   if (text === 'بعد بكره') return addDays(2)
@@ -284,7 +285,7 @@ function parseVoiceAppointmentDate(value) {
   const day = Number(match[1]), month = Number(match[2]), year = Number(match[3] || base.getFullYear())
   const d = new Date(year, month-1, day)
   if (d.getFullYear() !== year || d.getMonth() !== month-1 || d.getDate() !== day) return null
-  return d.toISOString().slice(0,10)
+  return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)
 }
 function VoiceAssistant({ isOwner, appointments, members, onNavigate, onRefresh, onUpdate, onCreateAppointment }) {
   const [listening, setListening] = useState(false)
