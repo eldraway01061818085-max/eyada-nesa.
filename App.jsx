@@ -3,7 +3,7 @@ import { supabase, supabaseReady } from './supabase'
 
 const SECTIONS = [
   ['dashboard', 'الرئيسية'], ['patients', 'ملفات المريضات'],
-  ['visits', 'الزيارات القادمة'], ['procedures', 'الإجراءات'],
+  ['appointments', 'الحجوزات'], ['todayVisits', 'زيارات اليوم'], ['visits', 'الزيارات القادمة'], ['procedures', 'الإجراءات'],
   ['finance', 'الحسابات'], ['reports', 'التقارير'], ['account', 'حسابي']
 ]
 const today = () => new Date().toISOString().slice(0, 10)
@@ -19,6 +19,7 @@ export default function App() {
   const [patients, setPatients] = useState([])
   const [members, setMembers] = useState([])
   const [visits, setVisits] = useState([])
+  const [appointments, setAppointments] = useState([])
   const [procedures, setProcedures] = useState([])
   const [finance, setFinance] = useState([])
   const [query, setQuery] = useState('')
@@ -38,18 +39,20 @@ export default function App() {
     if (!user || !supabase) return
     setBusy(true); setError('')
     try {
-      const [{ data: m, error: me }, { data: p, error: pe }, { data: v, error: ve }, { data: pr, error: pre }] = await Promise.all([
+      const [{ data: m, error: me }, { data: p, error: pe }, { data: v, error: ve }, { data: pr, error: pre }, { data: ap, error: ape }] = await Promise.all([
         supabase.from('clinic_members').select('*').eq('user_id', user.id).maybeSingle(),
         supabase.from('patients').select('*').order('created_at', { ascending: false }).limit(500),
         supabase.from('visits').select('*, patients(file_number, full_name)').gte('visit_date', today()).order('visit_date').limit(300),
-        supabase.from('procedures').select('*, patients(file_number, full_name)').order('procedure_date', { ascending: false }).limit(300)
+        supabase.from('procedures').select('*, patients(file_number, full_name)').order('procedure_date', { ascending: false }).limit(300),
+        supabase.from('appointments').select('*, patients(file_number, full_name, phone)').gte('appointment_date', today()).order('appointment_date').order('appointment_time').limit(500)
       ])
       if (me) throw me
       if (pe) throw pe
       if (ve) throw ve
       if (pre) throw pre
+      if (ape) throw ape
       if (!m?.is_active) { setMember(null); setError('الحساب غير مربوط بدور نشط في العيادة. تواصل مع المالك.'); return }
-      setMember(m); setPatients(p || []); setVisits(v || []); setProcedures(pr || [])
+      setMember(m); setPatients(p || []); setVisits(v || []); setProcedures(pr || []); setAppointments(ap || [])
       if (m.role === 'owner') {
         const [{ data: f, error: fe }, { data: allMembers, error: mErr }] = await Promise.all([
           supabase.from('financial_entries').select('*, patients(file_number, full_name)').order('entry_date', { ascending: false }).limit(1000),
@@ -113,6 +116,47 @@ export default function App() {
     if (!error) { setForm(null); await loadData(); setNotice('تم حفظ ملف المريضة') }
   }
 
+  async function saveAppointment(e) {
+    e.preventDefault()
+    if (!isOwner) return
+    setBusy(true); setError('')
+    const f = form
+    let patientId = f.patient_id || null
+    let createdPatientId = null
+    try {
+      if (!patientId) {
+        if (!f.full_name?.trim()) throw new Error('اكتب اسم المريضة')
+        if (!f.assigned_doctor_id) throw new Error('اختر الطبيب المسؤول')
+        const { data: created, error: patientError } = await supabase.from('patients').insert({
+          full_name: f.full_name.trim(), phone: f.phone?.trim() || null, section: f.patient_section || 'women',
+          assigned_doctor_id: f.assigned_doctor_id, notes: null, next_visit_date: f.appointment_date || null
+        }).select('id').single()
+        if (patientError) throw patientError
+        patientId = created.id; createdPatientId = created.id
+      }
+      const { error: appointmentError } = await supabase.from('appointments').insert({
+        patient_id: patientId, doctor_id: f.assigned_doctor_id, appointment_date: f.appointment_date,
+        appointment_time: f.appointment_time || null, operational_note: f.operational_note?.trim() || null,
+        created_by: user.id
+      })
+      if (appointmentError) {
+        if (createdPatientId) await supabase.from('patients').delete().eq('id', createdPatientId)
+        throw appointmentError
+      }
+      setForm(null); setNotice('تم حفظ الحجز'); await loadData()
+    } catch (e) { setError(e.message || 'تعذر حفظ الحجز') }
+    finally { setBusy(false) }
+  }
+
+  async function updateAppointment(id, patch) {
+    if (!isOwner) return
+    setBusy(true); setError('')
+    const { error: e1 } = await supabase.from('appointments').update(patch).eq('id', id)
+    if (e1) setError(e1.message)
+    else { setNotice('تم تحديث حالة الحجز'); await loadData() }
+    setBusy(false)
+  }
+
   async function saveChild(e, kind) {
     e.preventDefault(); setBusy(true); setError('')
     const f = form
@@ -163,7 +207,7 @@ export default function App() {
 
   const total = finance.filter(x => x.entry_type !== 'payment').reduce((s, x) => s + Number(x.amount), 0)
   const paid = finance.filter(x => x.entry_type === 'payment').reduce((s, x) => s + Number(x.amount), 0)
-  const visitsToday = visits.filter(v => v.visit_date === today()).length
+  const visitsToday = appointments.filter(a => a.appointment_date === today()).length
 
   if (!supabaseReady) return <main className="login-wrap"><section className="login-card"><div className="brand-mark">ع</div><h1>عيادة النساء والولادة</h1><p>إعداد الاتصال غير مكتمل. أضف VITE_SUPABASE_URL و VITE_SUPABASE_PUBLISHABLE_KEY في إعدادات بيئة النشر.</p></section></main>
   if (!session) return <main className="login-wrap"><section className="login-card"><div className="brand-mark">ع</div><p className="eyebrow">نظام الإدارة الطبي</p><h1>عيادة النساء والولادة</h1><p className="muted">سجّل الدخول بحساب معتمد من إدارة العيادة.</p><form onSubmit={signIn}><label>البريد الإلكتروني<input type="email" value={login.email} onChange={e => setLogin({ ...login, email: e.target.value })} required /></label><label>كلمة المرور<input type="password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} required /></label><button className="primary" disabled={busy}>{busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button></form>{error && <p className="warning">{error}</p>}</section></main>
@@ -182,14 +226,41 @@ export default function App() {
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
       : section === 'dashboard' ? <><div className="stats"><Stat label="إجمالي ملفات المريضات" value={patients.length} /><Stat label="مواعيد اليوم" value={visitsToday} /><Stat label="الإجراءات المسجلة" value={procedures.length} />{isOwner && <Stat label="إجمالي المقبوضات" value={money(paid) + ' ج.م'} />}</div><section className="panel"><div className="section-head"><h2>مواعيد قادمة</h2><button className="secondary" onClick={() => setSection('visits')}>عرض الكل</button></div><VisitList visits={visits.slice(0, 8)} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section><p className="footnote">احرص على تسجيل الخروج من الأجهزة المشتركة. لا تستخدم بيانات حقيقية قبل إتمام اختبارات الخصوصية والمراجعة المهنية.</p></>
       : section === 'patients' ? <section className="panel"><div className="section-head"><h2>ملفات المريضات</h2><button className="primary compact" onClick={() => setForm({ ...emptyPatient, assigned_doctor_id: user.id })}>+ ملف جديد</button></div><input className="search" placeholder="ابحثي بالاسم أو رقم الملف أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /><PatientList patients={filteredPatients} members={members} isOwner={isOwner} onOpen={openPatient} onEdit={p => setForm({ ...p })} /></section>
-      : section === 'visits' ? <section className="panel"><h2>الزيارات القادمة</h2><VisitList visits={visits} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section>
+      : section === 'appointments' ? <section className="panel"><div className="section-head"><h2>الحجوزات</h2>{isOwner && <button className="primary compact" onClick={() => setForm({ kind: 'appointment', appointment_date: today(), appointment_time: '', assigned_doctor_id: members.find(m => m.role === 'doctor' && m.is_active)?.user_id || user.id, patient_section: 'women' })}>+ حجز جديد</button>}</div><AppointmentList appointments={appointments} members={members} isOwner={isOwner} onOpen={a => { const p = patients.find(x => x.id === a.patient_id); if (p) openPatient(p) }} onUpdate={updateAppointment} /></section>
+      : section === 'todayVisits' ? <section className="panel"><h2>زيارات اليوم · {dateLabel(today())}</h2><AppointmentList appointments={appointments.filter(a => a.appointment_date === today())} members={members} isOwner={isOwner} onOpen={a => { const p = patients.find(x => x.id === a.patient_id); if (p) openPatient(p) }} onUpdate={updateAppointment} /></section>
+      : section === 'visits' ? <section className="panel"><h2>الزيارات الطبية المسجلة</h2><VisitList visits={visits} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section>
       : section === 'procedures' ? <section className="panel"><h2>سجل الإجراءات</h2><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>الإجراء</th><th>التاريخ</th><th>الطبيب</th></tr></thead><tbody>{procedures.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.procedure_name}</td><td>{dateLabel(x.procedure_date)}</td><td>{members.find(m => m.user_id === x.doctor_id)?.full_name || '—'}</td></tr>)}</tbody></table></div></section>
       : section === 'finance' && isOwner ? <section className="panel"><h2>الحسابات</h2><div className="stats"><Stat label="إجمالي قيمة الكشوفات والإجراءات" value={money(total) + ' ج.م'} /><Stat label="إجمالي المدفوعات" value={money(paid) + ' ج.م'} /></div><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>النوع</th><th>التفاصيل</th><th>القيمة</th><th>التاريخ</th></tr></thead><tbody>{finance.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.entry_type === 'payment' ? 'دفعة' : x.entry_type === 'procedure' ? 'إجراء' : 'كشف'}</td><td>{x.description || '—'}</td><td>{money(x.amount)} ج.م</td><td>{dateLabel(x.entry_date)}</td></tr>)}</tbody></table></div></section>
       : section === 'account' ? <section className="panel"><h2>بيانات حسابي</h2><div className="stats"><Stat label="الاسم" value={member.full_name || '—'} /><Stat label="البريد الإلكتروني" value={user.email || '—'} /><Stat label="نوع الحساب" value={isOwner ? 'المالك' : 'طبيب'} /><Stat label="اسم الطبيب" value={member.doctor_name || '—'} /><Stat label="حالة الحساب" value={member.is_active ? 'نشط' : 'غير نشط'} /></div><p className="muted">هذه البيانات تخص الحساب المسجّل حاليًا فقط.</p><div className="action-row"><button className="secondary" onClick={loadData}>تحديث البيانات</button><button className="danger" onClick={signOut}>تسجيل الخروج</button></div></section>
       : <section className="panel"><h2>التقارير</h2><div className="stats"><Stat label="ملفات المريضات" value={patients.length} /><Stat label="الزيارات المسجلة" value={visits.length} /><Stat label="الإجراءات" value={procedures.length} />{isOwner && <Stat label="المدفوعات المسجلة" value={money(paid) + ' ج.م'} />}</div><p className="muted">الأرقام المعروضة تخص السجلات التي يستطيع هذا الحساب الوصول إليها. يمكن طباعة الصفحة من قائمة المتصفح.</p><button className="secondary" onClick={() => window.print()}>طباعة التقرير</button></section>}
     </main>
-    {form && <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />}
+    {form && (form.kind === 'appointment' ? <AppointmentModal form={form} setForm={setForm} patients={patients} members={members} onClose={() => setForm(null)} onSubmit={saveAppointment} busy={busy} /> : <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />)}
   </div>
+}
+
+
+function AppointmentModal({ form, setForm, patients, members, onClose, onSubmit, busy }) {
+  const change = (k,v) => setForm(old => ({...old,[k]:v}))
+  const doctorPatients = patients.filter(p => p.assigned_doctor_id === form.assigned_doctor_id)
+  return <div className="modal-backdrop"><form className="modal-card" onSubmit={onSubmit}>
+    <div className="section-head"><h2>حجز موعد جديد</h2><button type="button" className="text-button" onClick={onClose}>إغلاق ×</button></div>
+    <label>الطبيب المسؤول<select required value={form.assigned_doctor_id || ''} onChange={e => change('assigned_doctor_id',e.target.value)}><option value="">اختر الطبيب</option>{members.filter(m => m.role === 'doctor' && m.is_active).map(m => <option key={m.user_id} value={m.user_id}>{m.doctor_name || m.full_name}</option>)}</select></label>
+    <label>ملف المريضة<select value={form.patient_id || ''} onChange={e => change('patient_id',e.target.value)}><option value="">مريضة جديدة / إنشاء ملف عند الطبيب المختار</option>{doctorPatients.map(p => <option key={p.id} value={p.id}>#{p.file_number} · {p.full_name} {p.phone ? '· '+p.phone : ''}</option>)}</select></label>
+    {!form.patient_id && <><label>اسم المريضة<input required value={form.full_name || ''} onChange={e => change('full_name',e.target.value)} /></label><label>رقم الهاتف<input type="tel" value={form.phone || ''} onChange={e => change('phone',e.target.value)} /></label><label>القسم<select value={form.patient_section || 'women'} onChange={e => change('patient_section',e.target.value)}><option value="women">نساء</option><option value="pregnancy">متابعة حمل</option></select></label></>}
+    <label>تاريخ الحجز<input type="date" required min={today()} value={form.appointment_date || ''} onChange={e => change('appointment_date',e.target.value)} /></label>
+    <label>الساعة<input type="time" value={form.appointment_time || ''} onChange={e => change('appointment_time',e.target.value)} /></label>
+    <label>ملاحظة إدارية (اختياري)<textarea rows="2" value={form.operational_note || ''} onChange={e => change('operational_note',e.target.value)} /></label>
+    <p className="muted">إذا اخترت طبيبًا آخر، سيُنشأ ملف مستقل للمريضة عند هذا الطبيب عند عدم وجود ملف مرتبط به. لن تُنسخ أي ملاحظات طبية من ملف آخر.</p>
+    <button className="primary" disabled={busy || !form.assigned_doctor_id}>{busy ? 'جارٍ الحفظ…' : 'حفظ الحجز'}</button>
+  </form></div>
+}
+function AppointmentList({ appointments, members, isOwner, onOpen, onUpdate }) {
+  if (!appointments.length) return <p className="muted empty">لا توجد حجوزات في هذه القائمة.</p>
+  const statusLabel = a => a.status === 'completed' ? 'انتهت' : a.status === 'cancelled' ? 'ملغي' : a.entered_doctor ? 'دخلت للطبيب' : a.is_paid ? 'تم الدفع' : a.is_arrived ? 'وصلت' : 'محجوز'
+  return <div className="table-wrap"><table><thead><tr><th>المريضة</th><th>رقم الملف</th><th>الطبيب</th><th>التاريخ</th><th>الساعة</th><th>الحالة</th><th>إجراءات الاستقبال</th></tr></thead><tbody>{appointments.map(a => <tr key={a.id}>
+    <td>{a.patients?.full_name || '—'}</td><td>{a.patients?.file_number || '—'}</td><td>{members.find(m => m.user_id === a.doctor_id)?.doctor_name || members.find(m => m.user_id === a.doctor_id)?.full_name || '—'}</td><td>{dateLabel(a.appointment_date)}</td><td>{a.appointment_time ? String(a.appointment_time).slice(0,5) : '—'}</td><td>{statusLabel(a)}</td>
+    <td><div className="action-row"><button className="text-button" onClick={() => onOpen(a)}>فتح الملف</button>{isOwner && !a.is_arrived && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{is_arrived:true,status:'arrived'})}>تسجيل الوصول ✓</button>}{isOwner && a.is_arrived && !a.is_paid && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{is_paid:true,status:'paid'})}>تم الدفع ✓</button>}{isOwner && a.is_paid && !a.entered_doctor && <button className="primary small-btn" onClick={() => onUpdate(a.id,{entered_doctor:true,status:'with_doctor'})}>دخول للطبيب</button>}{isOwner && a.entered_doctor && a.status !== 'completed' && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{status:'completed'})}>إنهاء الزيارة</button>}</div></td>
+  </tr>)}</tbody></table></div>
 }
 
 function Stat({ label, value }) { return <div className="stat"><small>{label}</small><strong>{value}</strong></div> }
