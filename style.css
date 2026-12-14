@@ -28,3 +28,23 @@ html,body,#root{width:100%;max-width:100%;overflow-x:hidden}
   .sidebar-backdrop{display:block;position:fixed;inset:0;z-index:35;width:100%;height:100%;border:0;background:#06192388}
 }
 @media(min-width:761px){.sidebar{transform:none!important}}
+
+/* Polished mobile menu trigger */
+.menu-toggle{display:none}
+@media(max-width:760px){
+  .menu-toggle{
+    display:inline-flex;align-items:center;justify-content:center;gap:10px;
+    min-height:46px;padding:9px 17px;margin:0 0 16px;
+    border:1px solid #d6b36a;border-radius:14px;
+    background:linear-gradient(135deg,#153b4b 0%,#102b3a 100%);
+    color:#fff;font-size:14px;font-weight:800;letter-spacing:.1px;
+    box-shadow:0 5px 14px #102b3a20;
+    transition:transform .15s ease,box-shadow .15s ease;
+  }
+  .menu-toggle span{
+    display:grid;place-items:center;width:28px;height:28px;
+    border-radius:9px;background:#d6b36a;color:#102b3a;
+    font-size:17px;line-height:1;
+  }
+  .menu-toggle:active{transform:scale(.97);box-shadow:0 2px 7px #102b3a25}
+}
