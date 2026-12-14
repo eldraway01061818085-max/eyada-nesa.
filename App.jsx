@@ -9,7 +9,7 @@ const SECTIONS = [
 const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') }
 const money = n => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n || 0))
 const dateLabel = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ar-EG') : '—'
-const emptyPatient = { full_name: '', phone: '', section: 'pregnancy', notes: '', next_visit_date: '' }
+const emptyPatient = { full_name: '', file_number: '', phone: '', section: 'pregnancy', notes: '', next_visit_date: '' }
 
 export default function App() {
   const [session, setSession] = useState(null)
@@ -102,7 +102,7 @@ export default function App() {
     e.preventDefault()
     if (!form) return
     const fullName = String(form.full_name || '').trim()
-    if (!fullName) { setError('اكتب اسم المريضة'); return }
+    if (!fullName) { setError('اكتب اسم المريضة'); return }\n    if (!form.id && (!String(form.file_number || '').trim() || !/^\\d+$/.test(String(form.file_number)))) { setError('اكتب رقم ملف صحيح'); return }
     setBusy(true)
     setError('')
     try {
@@ -229,7 +229,7 @@ function Modal({ form, setForm, members, isOwner, onClose, onSubmit, busy }) {
   const change = (k, v) => setForm(old => ({ ...old, [k]: v }))
   const field = (label, key, type='text') => <label>{label}<input type={type} value={form[key] || ''} onChange={e => change(key, e.target.value)} /></label>
   return <div className="modal-backdrop"><form className="modal-card" onSubmit={onSubmit}><div className="section-head"><h2>{form.kind === 'visit' ? 'تسجيل زيارة' : form.kind === 'procedure' ? 'إضافة إجراء' : form.kind === 'finance' ? 'إضافة قيد مالي' : form.id ? 'تعديل ملف' : 'ملف مريضة جديد'}</h2><button type="button" className="text-button" onClick={onClose}>إغلاق ×</button></div>
-    {!form.kind ? <>{field('اسم المريضة','full_name')}{field('رقم الهاتف','phone','tel')}<label>القسم<select value={form.section} onChange={e => change('section',e.target.value)}><option value="pregnancy">متابعة حمل</option><option value="women">نساء</option></select></label>{field('موعد الزيارة القادمة','next_visit_date','date')}<label>ملاحظات<textarea value={form.notes || ''} onChange={e => change('notes',e.target.value)} rows="3" /></label>{isOwner && <label>الطبيب المسؤول<select value={form.assigned_doctor_id || ''} onChange={e => change('assigned_doctor_id',e.target.value)}>{members.filter(m => m.role === 'doctor' && m.is_active).map(m => <option value={m.user_id} key={m.user_id}>{m.doctor_name || m.full_name}</option>)}</select></label>}</>
+    {!form.kind ? <>{field('اسم المريضة','full_name')}{!form.id && field('رقم الملف','file_number','number')}{field('رقم الهاتف','phone','tel')}<label>القسم<select value={form.section} onChange={e => change('section',e.target.value)}><option value="pregnancy">متابعة حمل</option><option value="women">نساء</option></select></label>{field('موعد الزيارة القادمة','next_visit_date','date')}<label>ملاحظات<textarea value={form.notes || ''} onChange={e => change('notes',e.target.value)} rows="3" /></label>{isOwner && <label>الطبيب المسؤول<select value={form.assigned_doctor_id || ''} onChange={e => change('assigned_doctor_id',e.target.value)}>{members.filter(m => m.role === 'doctor' && m.is_active).map(m => <option value={m.user_id} key={m.user_id}>{m.doctor_name || m.full_name}</option>)}</select></label>}</>
     : form.kind === 'visit' ? <>{field('تاريخ الزيارة','visit_date','date')}<label>نوع الزيارة<select value={form.visit_type} onChange={e => change('visit_type',e.target.value)}><option value="new">جديدة</option><option value="follow_up">متابعة</option></select></label>{field('موعد الزيارة القادمة','next_visit_date','date')}<label>ملاحظات الزيارة<textarea rows="4" value={form.notes || ''} onChange={e => change('notes',e.target.value)} /></label></>
     : form.kind === 'procedure' ? <>{field('اسم الإجراء','procedure_name')}{field('تاريخ الإجراء','procedure_date','date')}<label>التفاصيل<textarea rows="3" value={form.details || ''} onChange={e => change('details',e.target.value)} /></label></>
     : <><label>نوع القيد<select value={form.entry_type} onChange={e => change('entry_type',e.target.value)}><option value="consultation">كشف</option><option value="procedure">إجراء</option><option value="payment">دفعة</option></select></label>{field('القيمة بالجنيه','amount','number')}{field('التاريخ','entry_date','date')}{field('التفاصيل','description')}</>}
@@ -279,28 +279,38 @@ function AssistantVoice({ supabase, open, onToggle }) {
     }
     if (pendingAction && confirmation) {
       try {
-        const { data, error: rpcError } = await supabase.rpc('owner_create_patient_and_appointment', {
-          p_doctor_name: pendingAction.doctor_name,
-          p_appointment_date: pendingAction.appointment_date,
-          p_appointment_time: pendingAction.appointment_time,
-          p_file_number: pendingAction.file_number || null,
-          p_patient_name: pendingAction.patient_name || null,
-          p_section: pendingAction.section || 'women',
-          p_notes: pendingAction.notes || null,
-          p_operational_note: pendingAction.operational_note || null
-        })
+        let data, rpcError;
+        if (pendingAction.action_type === 'create_patient') {
+          ({ data, error: rpcError } = await supabase.rpc('owner_create_patient', {
+            p_file_number: Number(pendingAction.file_number),
+            p_patient_name: pendingAction.patient_name,
+            p_section: pendingAction.section || 'women',
+            p_notes: pendingAction.notes || null
+          }))
+        } else {
+          ({ data, error: rpcError } = await supabase.rpc('owner_create_patient_and_appointment', {
+            p_doctor_name: pendingAction.doctor_name,
+            p_appointment_date: pendingAction.appointment_date,
+            p_appointment_time: pendingAction.appointment_time,
+            p_file_number: Number(pendingAction.file_number),
+            p_patient_name: pendingAction.patient_name || null,
+            p_section: pendingAction.section || 'women',
+            p_notes: pendingAction.notes || null,
+            p_operational_note: pendingAction.operational_note || null,
+            p_create_patient: pendingAction.action_type === 'create_patient_and_appointment'
+          }))
+        }
         if (rpcError) throw rpcError
-        const successText = data?.patient_created
-          ? `تم إنشاء ملف جديد للمريضة ${data.patient_name} ورقم الملف ${data.file_number}، واتسجل الحجز عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
-          : `تم تسجيل الحجز للمريضة ${data.patient_name}، رقم الملف ${data.file_number}، عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
-        setPendingAction(null)
-        setReply(successText)
-        speak(successText)
+        const successText = pendingAction.action_type === 'create_patient'
+          ? `تم إنشاء ملف المريضة ${data.patient_name} برقم ${data.file_number}.`
+          : data?.patient_created
+            ? `تم إنشاء ملف المريضة ${data.patient_name} برقم ${data.file_number}، واتسجل الحجز عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
+            : `تم تسجيل الحجز للمريضة ${data.patient_name}، رقم الملف ${data.file_number}، عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
+        setPendingAction(null); setReply(successText); speak(successText)
         const updated = [...historyRef.current, { role: 'user', content: cleanQuestion }, { role: 'assistant', content: successText }].slice(-12)
-        historyRef.current = updated
-        setHistory(updated)
+        historyRef.current = updated; setHistory(updated)
       } catch (e) {
-        const message = e?.message || 'تعذر حفظ الحجز. راجع البيانات وحاول مرة تانية.'
+        const message = e?.message || 'تعذر الحفظ. راجع البيانات وحاول مرة تانية.'
         setVoiceError(message); setReply(message); speak(message)
       } finally { setWorking(false) }
       return
@@ -317,20 +327,25 @@ function AssistantVoice({ supabase, open, onToggle }) {
         const previous = pendingAction || {}
         const draft = Object.fromEntries(Object.entries({ ...previous, ...data.actionDraft }).filter(([, value]) => value !== null && value !== undefined && value !== ''))
         setPendingAction(draft)
-        const missing = []
-        if (!draft.patient_name && !draft.file_number) missing.push('اسم المريضة أو رقم ملفها')
-        if (draft.patient_name && !draft.file_number && !draft.section) missing.push('القسم: نساء ولا متابعة حمل')
-        if (!draft.doctor_name) missing.push('اسم الطبيب: دكتور مصطفى ولا دكتور عمر')
-        if (!draft.appointment_date) missing.push('تاريخ الحجز')
-        if (!draft.appointment_time) missing.push('وقت الحجز')
-        const draftText = missing.length
-          ? `تمام، سجلت اللي قلته. محتاج أعرف منك بس: ${missing[0]}؟`
-          : `خليني أراجع معاك: المريضة ${draft.patient_name || 'رقم ملف ' + draft.file_number}، ${draft.patient_name && !draft.file_number ? 'وهيتعمل لها ملف جديد، ' : ''}${draft.section === 'pregnancy' ? 'متابعة حمل' : 'نساء'}، عند ${draft.doctor_name}، يوم ${draft.appointment_date} الساعة ${draft.appointment_time}. لو كله صحيح قول أكد، ولو عايز تلغي قول إلغاء.`
-        setReply(draftText)
-        speak(draftText)
+        const required = draft.action_type === 'create_patient'
+          ? ['patient_name','file_number']
+          : draft.action_type === 'create_patient_and_appointment'
+            ? ['patient_name','file_number','doctor_name','appointment_date','appointment_time']
+            : ['file_number','doctor_name','appointment_date','appointment_time']
+        const missingKey = required.find(key => !draft[key])
+        const prompts = {
+          patient_name: 'اسم المريضة؟', file_number: 'رقم الملف اللي تحب تخصصه؟',
+          doctor_name: 'الحجز عند دكتور مصطفى ولا دكتور عمر؟',
+          appointment_date: 'تاريخ الحجز؟', appointment_time: 'الساعة كام؟'
+        }
+        const draftText = missingKey
+          ? `تمام، محتاج أعرف منك بس: ${prompts[missingKey]}`
+          : draft.action_type === 'create_patient'
+            ? `راجع معايا: إنشاء ملف للمريضة ${draft.patient_name} برقم ${draft.file_number}، قسم ${draft.section === 'pregnancy' ? 'متابعة حمل' : 'نساء'}. لو صحيح قول أكد، أو قول إلغاء.`
+            : `راجع معايا: ${draft.action_type === 'create_patient_and_appointment' ? 'إنشاء ملف جديد' : 'استخدام الملف الموجود'} للمريضة ${draft.patient_name || 'رقم ' + draft.file_number}، رقم الملف ${draft.file_number}، عند ${draft.doctor_name} يوم ${draft.appointment_date} الساعة ${draft.appointment_time}. لو صحيح قول أكد، أو قول إلغاء.`
+        setReply(draftText); speak(draftText)
         const updated = [...nextHistory, { role: 'assistant', content: draftText }].slice(-12)
-        historyRef.current = updated
-        setHistory(updated)
+        historyRef.current = updated; setHistory(updated)
       } else {
         const updated = [...nextHistory, { role: 'assistant', content: answer }].slice(-12)
         historyRef.current = updated
