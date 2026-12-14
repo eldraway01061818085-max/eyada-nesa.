@@ -30,6 +30,8 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
+  const [assistantOpen, setAssistantOpen] = useState(false)
+
   const isOwner = member?.role === 'owner'
   const user = session?.user
 
@@ -201,6 +203,7 @@ export default function App() {
       : section === 'finance' && isOwner ? <section className="panel"><h2>الحسابات</h2><div className="stats"><Stat label="إجمالي قيمة الكشوفات والإجراءات" value={money(total) + ' ج.م'} /><Stat label="إجمالي المدفوعات" value={money(paid) + ' ج.م'} /></div><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>النوع</th><th>التفاصيل</th><th>القيمة</th><th>التاريخ</th></tr></thead><tbody>{finance.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.entry_type === 'payment' ? 'دفعة' : x.entry_type === 'procedure' ? 'إجراء' : 'كشف'}</td><td>{x.description || '—'}</td><td>{money(x.amount)} ج.م</td><td>{dateLabel(x.entry_date)}</td></tr>)}</tbody></table></div></section>
       : <section className="panel"><h2>التقارير</h2><div className="stats"><Stat label="ملفات المريضات" value={patients.length} /><Stat label="الزيارات المسجلة" value={visits.length} /><Stat label="الإجراءات" value={procedures.length} />{isOwner && <Stat label="المدفوعات المسجلة" value={money(paid) + ' ج.م'} />}</div><p className="muted">الأرقام المعروضة تخص السجلات التي يستطيع هذا الحساب الوصول إليها. يمكن طباعة الصفحة من قائمة المتصفح.</p><button className="secondary" onClick={() => window.print()}>طباعة التقرير</button></section>}
     </main>
+    <AssistantVoice supabase={supabase} open={assistantOpen} onToggle={() => setAssistantOpen(v => !v)} />
     {form && <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />}
   </div>
 }
@@ -232,4 +235,99 @@ function Modal({ form, setForm, members, isOwner, onClose, onSubmit, busy }) {
     : <><label>نوع القيد<select value={form.entry_type} onChange={e => change('entry_type',e.target.value)}><option value="consultation">كشف</option><option value="procedure">إجراء</option><option value="payment">دفعة</option></select></label>{field('القيمة بالجنيه','amount','number')}{field('التاريخ','entry_date','date')}{field('التفاصيل','description')}</>}
     <button className="primary" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ'}</button>
   </form></div>
+}
+
+function AssistantVoice({ supabase, open, onToggle }) {
+  const [listening, setListening] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [heard, setHeard] = useState('')
+  const [reply, setReply] = useState('اضغط على الميكروفون واسألني عن مواعيد العيادة.')
+  const [voiceError, setVoiceError] = useState('')
+  const recognitionRef = React.useRef(null)
+
+  const speak = text => {
+    if (!('speechSynthesis' in window)) return
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'ar-EG'
+    utterance.rate = 0.95
+    window.speechSynthesis.speak(utterance)
+  }
+
+  const ask = async question => {
+    if (!question.trim()) return
+    setWorking(true)
+    setVoiceError('')
+    setHeard(question)
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke('groq-chat', {
+        body: { messages: [{ role: 'user', content: question }] }
+      })
+      if (invokeError) throw invokeError
+      if (data?.error) throw new Error(data.error)
+      const answer = data?.reply || 'لم يصلني رد واضح.'
+      setReply(answer)
+      speak(answer)
+    } catch (e) {
+      const message = e?.message || 'تعذر الاتصال بالمساعد.'
+      setVoiceError(message)
+      speak(message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const startListening = () => {
+    setVoiceError('')
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setVoiceError('المتصفح لا يدعم التعرف على الصوت. افتح الموقع من Chrome وحدّثه.')
+      return
+    }
+    if (recognitionRef.current) recognitionRef.current.stop()
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'ar-EG'
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+    recognition.onresult = event => {
+      const phrase = event.results?.[0]?.[0]?.transcript || ''
+      setListening(false)
+      if (phrase) ask(phrase)
+    }
+    recognition.onerror = event => {
+      setListening(false)
+      setVoiceError(event.error === 'not-allowed' ? 'اسمح للمتصفح باستخدام الميكروفون من إعدادات الموقع.' : 'لم أتمكن من سماعك. جرّب مرة أخرى.')
+    }
+    recognition.onend = () => setListening(false)
+    recognitionRef.current = recognition
+    try {
+      recognition.start()
+      setListening(true)
+    } catch {
+      setListening(false)
+      setVoiceError('الميكروفون مشغول. انتظر لحظة ثم حاول مرة أخرى.')
+    }
+  }
+
+  useEffect(() => () => {
+    recognitionRef.current?.stop()
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [])
+
+  return <div className="voice-assistant">
+    <button className="primary voice-launch" onClick={onToggle} aria-expanded={open}>
+      {open ? 'إغلاق المساعد الصوتي' : '🎙️ المساعد الصوتي'}
+    </button>
+    {open && <section className="panel voice-panel" aria-label="المساعد الصوتي">
+      <div className="section-head"><h2>المساعد الصوتي</h2><span className="muted">Groq</span></div>
+      <p className="muted">اسأل بصوتك عن مواعيد اليوم والأيام القادمة وحالة جدول العيادة.</p>
+      {heard && <p><b>أنت:</b> {heard}</p>}
+      <p className="voice-reply">{working ? 'جارٍ الاستماع للجدول وتجهيز الرد…' : reply}</p>
+      {voiceError && <p className="warning">{voiceError}</p>}
+      <button className={listening ? 'danger voice-mic' : 'primary voice-mic'} onClick={startListening} disabled={working}>
+        {working ? 'انتظر…' : listening ? '🎙️ أستمع إليك…' : '🎤 اضغط وتحدث'}
+      </button>
+      <button className="secondary" onClick={() => speak(reply)} disabled={working}>إعادة سماع الرد</button>
+    </section>}
+  </div>
 }
