@@ -1,20 +1,66 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, supabaseReady } from './supabase'
 
-const menu = [
-  ['dashboard', 'الرئيسية'],
-  ['patients', 'ملفات المريضات'],
-  ['visits', 'الزيارات'],
-  ['procedures', 'الإجراءات'],
-  ['reports', 'التقارير']
+const SECTIONS = [
+  ['dashboard', 'الرئيسية'], ['patients', 'ملفات المريضات'],
+  ['visits', 'الزيارات القادمة'], ['procedures', 'الإجراءات'],
+  ['finance', 'الحسابات'], ['reports', 'التقارير']
 ]
+const today = () => new Date().toISOString().slice(0, 10)
+const money = n => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n || 0))
+const dateLabel = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ar-EG') : '—'
+const emptyPatient = { full_name: '', phone: '', section: 'pregnancy', notes: '', next_visit_date: '' }
 
 export default function App() {
-  const [section, setSection] = useState('dashboard')
   const [session, setSession] = useState(null)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [member, setMember] = useState(null)
+  const [section, setSection] = useState('dashboard')
+  const [patients, setPatients] = useState([])
+  const [members, setMembers] = useState([])
+  const [visits, setVisits] = useState([])
+  const [procedures, setProcedures] = useState([])
+  const [finance, setFinance] = useState([])
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState(null)
+  const [detail, setDetail] = useState({ visits: [], procedures: [], finance: [], attachments: [] })
+  const [files, setFiles] = useState([])
+  const [login, setLogin] = useState({ email: '', password: '' })
+  const [form, setForm] = useState(null)
+  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  const isOwner = member?.role === 'owner'
+  const user = session?.user
+
+  const loadData = useCallback(async () => {
+    if (!user || !supabase) return
+    setBusy(true); setError('')
+    try {
+      const [{ data: m, error: me }, { data: p, error: pe }, { data: v, error: ve }, { data: pr, error: pre }] = await Promise.all([
+        supabase.from('clinic_members').select('*').eq('user_id', user.id).maybeSingle(),
+        supabase.from('patients').select('*').order('created_at', { ascending: false }).limit(500),
+        supabase.from('visits').select('*, patients(file_number, full_name)').gte('visit_date', today()).order('visit_date').limit(300),
+        supabase.from('procedures').select('*, patients(file_number, full_name)').order('procedure_date', { ascending: false }).limit(300)
+      ])
+      if (me) throw me
+      if (pe) throw pe
+      if (ve) throw ve
+      if (pre) throw pre
+      if (!m?.is_active) { setMember(null); setError('الحساب غير مربوط بدور نشط في العيادة. تواصل مع المالك.'); return }
+      setMember(m); setPatients(p || []); setVisits(v || []); setProcedures(pr || [])
+      if (m.role === 'owner') {
+        const [{ data: f, error: fe }, { data: allMembers, error: mErr }] = await Promise.all([
+          supabase.from('financial_entries').select('*, patients(file_number, full_name)').order('entry_date', { ascending: false }).limit(1000),
+          supabase.from('clinic_members').select('user_id, full_name, role, doctor_name, is_active').order('full_name')
+        ])
+        if (fe) throw fe
+        if (mErr) throw mErr
+        setFinance(f || []); setMembers(allMembers || [])
+      } else { setFinance([]); setMembers([m]) }
+    } catch (e) { setError(e.message || 'تعذر تحميل البيانات') }
+    finally { setBusy(false) }
+  }, [user])
 
   useEffect(() => {
     if (!supabase) return
@@ -22,53 +68,151 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next))
     return () => data.subscription.unsubscribe()
   }, [])
+  useEffect(() => { if (user) loadData(); else { setMember(null); setPatients([]) } }, [user, loadData])
+
+  const openPatient = async patient => {
+    setSelected(patient); setError('')
+    const [v, p, a, f] = await Promise.all([
+      supabase.from('visits').select('*').eq('patient_id', patient.id).order('visit_date', { ascending: false }),
+      supabase.from('procedures').select('*').eq('patient_id', patient.id).order('procedure_date', { ascending: false }),
+      supabase.from('patient_attachments').select('*').eq('patient_id', patient.id).order('created_at', { ascending: false }),
+      isOwner ? supabase.from('financial_entries').select('*').eq('patient_id', patient.id).order('entry_date', { ascending: false }) : Promise.resolve({ data: [] })
+    ])
+    const err = v.error || p.error || a.error || f.error
+    if (err) setError(err.message)
+    setDetail({ visits: v.data || [], procedures: p.data || [], attachments: a.data || [], finance: f.data || [] })
+  }
+
+  const filteredPatients = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase()
+    return patients.filter(p => !q || [p.full_name, p.phone, String(p.file_number)].some(x => String(x || '').toLocaleLowerCase().includes(q)))
+  }, [patients, query])
 
   async function signIn(e) {
-    e.preventDefault()
-    setNotice('')
-    if (!supabase) return setNotice('إعداد الاتصال غير مكتمل. راجع ملف .env في إعدادات النشر.')
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) setNotice(error.message)
+    e.preventDefault(); setBusy(true); setError('')
+    const { error: e1 } = await supabase.auth.signInWithPassword(login)
+    if (e1) setError('تعذر تسجيل الدخول. راجع البريد وكلمة المرور أو حالة الحساب.')
+    setBusy(false)
+  }
+  async function signOut() { await supabase.auth.signOut(); setSelected(null); setMember(null) }
+
+  async function savePatient(e) {
+    e.preventDefault(); setBusy(true); setError('')
+    const payload = { full_name: form.full_name.trim(), phone: form.phone.trim() || null, section: form.section, notes: form.notes.trim() || null, next_visit_date: form.next_visit_date || null }
+    if (!payload.full_name) { setError('اكتب اسم المريضة'); setBusy(false); return }
+    if (form.id) {
+      const { error: e1 } = await supabase.from('patients').update(payload).eq('id', form.id)
+      if (e1) setError(e1.message)
+    } else {
+      payload.assigned_doctor_id = isOwner ? (form.assigned_doctor_id || user.id) : user.id
+      const { error: e1 } = await supabase.from('patients').insert(payload)
+      if (e1) setError(e1.message)
+    }
+    setBusy(false)
+    if (!error) { setForm(null); await loadData(); setNotice('تم حفظ ملف المريضة') }
   }
 
-  async function signOut() {
-    await supabase?.auth.signOut()
+  async function saveChild(e, kind) {
+    e.preventDefault(); setBusy(true); setError('')
+    const f = form
+    let table, payload
+    if (kind === 'visit') {
+      table = 'visits'; payload = { patient_id: selected.id, visit_date: f.visit_date || today(), visit_type: f.visit_type, doctor_id: isOwner ? (f.doctor_id || user.id) : user.id, notes: f.notes || null, next_visit_date: f.next_visit_date || null }
+    } else if (kind === 'procedure') {
+      table = 'procedures'; payload = { patient_id: selected.id, procedure_name: f.procedure_name, procedure_date: f.procedure_date || today(), details: f.details || null, doctor_id: isOwner ? (f.doctor_id || user.id) : user.id }
+    } else {
+      table = 'financial_entries'; payload = { patient_id: selected.id, entry_type: f.entry_type, description: f.description || null, amount: Number(f.amount), entry_date: f.entry_date || today(), created_by: user.id }
+    }
+    const { error: e1 } = await supabase.from(table).insert(payload)
+    if (e1) setError(e1.message)
+    setBusy(false)
+    if (!e1) { setForm(null); await openPatient(selected); await loadData(); setNotice('تم الحفظ') }
   }
 
-  if (!session) return (
-    <main className="login-wrap">
-      <section className="login-card">
-        <div className="brand-mark">ع</div>
-        <p className="eyebrow">نظام الإدارة الطبي</p>
-        <h1>عيادة النساء والولادة</h1>
-        <p className="muted">سجّل الدخول بحساب معتمد من إدارة العيادة.</p>
-        <form onSubmit={signIn}>
-          <label>البريد الإلكتروني<input type="email" value={email} onChange={e => setEmail(e.target.value)} required /></label>
-          <label>كلمة المرور<input type="password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
-          <button className="primary">تسجيل الدخول</button>
-        </form>
-        {!supabaseReady && <p className="warning">يلزم ضبط متغيرات Supabase قبل تسجيل الدخول.</p>}
-        {notice && <p className="warning">{notice}</p>}
-      </section>
+  async function uploadFiles(e) {
+    const chosen = Array.from(e.target.files || [])
+    if (!chosen.length) return
+    setBusy(true); setError('')
+    for (const file of chosen) {
+      if (file.size > 15 * 1024 * 1024) { setError('الحد الأقصى لحجم الملف 15 ميجابايت'); continue }
+      const path = selected.id + '/' + crypto.randomUUID() + '-' + file.name.replace(/[^\p{L}\p{N}._-]/gu, '_')
+      const { error: upError } = await supabase.storage.from('clinic-patient-files').upload(path, file, { contentType: file.type, upsert: false })
+      if (upError) { setError(upError.message); continue }
+      const { error: rowError } = await supabase.from('patient_attachments').insert({ patient_id: selected.id, storage_path: path, file_name: file.name, mime_type: file.type, file_size: file.size, category: file.type.startsWith('image/') ? 'imaging' : 'document', uploaded_by: user.id })
+      if (rowError) { setError(rowError.message); await supabase.storage.from('clinic-patient-files').remove([path]) }
+    }
+    e.target.value = ''
+    await openPatient(selected); setBusy(false)
+  }
+
+  async function openAttachment(item) {
+    const { data, error: e1 } = await supabase.storage.from('clinic-patient-files').createSignedUrl(item.storage_path, 60)
+    if (e1) setError(e1.message)
+    else window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
+  }
+
+  async function deletePatient(patient) {
+    if (!isOwner || !window.confirm('تأكيد حذف ملف المريضة؟ لا يمكن التراجع عن هذا الإجراء.')) return
+    setBusy(true)
+    const { error: e1 } = await supabase.from('patients').delete().eq('id', patient.id)
+    if (e1) setError(e1.message)
+    else { setSelected(null); setNotice('تم حذف الملف'); await loadData() }
+    setBusy(false)
+  }
+
+  const total = finance.filter(x => x.entry_type !== 'payment').reduce((s, x) => s + Number(x.amount), 0)
+  const paid = finance.filter(x => x.entry_type === 'payment').reduce((s, x) => s + Number(x.amount), 0)
+  const visitsToday = visits.filter(v => v.visit_date === today()).length
+
+  if (!supabaseReady) return <main className="login-wrap"><section className="login-card"><div className="brand-mark">ع</div><h1>عيادة النساء والولادة</h1><p>إعداد الاتصال غير مكتمل. أضف VITE_SUPABASE_URL و VITE_SUPABASE_PUBLISHABLE_KEY في إعدادات بيئة النشر.</p></section></main>
+  if (!session) return <main className="login-wrap"><section className="login-card"><div className="brand-mark">ع</div><p className="eyebrow">نظام الإدارة الطبي</p><h1>عيادة النساء والولادة</h1><p className="muted">سجّل الدخول بحساب معتمد من إدارة العيادة.</p><form onSubmit={signIn}><label>البريد الإلكتروني<input type="email" value={login.email} onChange={e => setLogin({ ...login, email: e.target.value })} required /></label><label>كلمة المرور<input type="password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} required /></label><button className="primary" disabled={busy}>{busy ? 'جارٍ الدخول…' : 'تسجيل الدخول'}</button></form>{error && <p className="warning">{error}</p>}</section></main>
+  if (!member) return <main className="login-wrap"><section className="login-card"><h1>الحساب غير مربوط بالعيادة</h1><p>تم تسجيل الدخول، لكن الحساب غير موجود ضمن أعضاء العيادة النشطين. يلزم أن يربطه المالك بالدور الصحيح.</p>{error && <p className="warning">{error}</p>}<button className="primary" onClick={signOut}>تسجيل الخروج</button></section></main>
+
+  return <div className="app-shell">
+    <aside className="sidebar"><div className="brand"><span className="brand-mark small">ع</span><div><b>عيادة النساء</b><small>{isOwner ? 'حساب المالك' : member.doctor_name || member.full_name}</small></div></div>
+      <nav>{SECTIONS.filter(([id]) => id !== 'finance' || isOwner).map(([id, label]) => <button key={id} className={section === id ? 'nav-item active' : 'nav-item'} onClick={() => { setSection(id); setSelected(null) }}>{label}</button>)}</nav>
+      <button className="logout" onClick={signOut}>تسجيل الخروج</button>
+    </aside>
+    <main className="content">
+      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button></div></header>
+      {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
+      {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
+      : section === 'dashboard' ? <><div className="stats"><Stat label="إجمالي ملفات المريضات" value={patients.length} /><Stat label="مواعيد اليوم" value={visitsToday} /><Stat label="الإجراءات المسجلة" value={procedures.length} />{isOwner && <Stat label="إجمالي المقبوضات" value={money(paid) + ' ج.م'} />}</div><section className="panel"><div className="section-head"><h2>مواعيد قادمة</h2><button className="secondary" onClick={() => setSection('visits')}>عرض الكل</button></div><VisitList visits={visits.slice(0, 8)} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section><p className="footnote">احرص على تسجيل الخروج من الأجهزة المشتركة. لا تستخدم بيانات حقيقية قبل إتمام اختبارات الخصوصية والمراجعة المهنية.</p></>
+      : section === 'patients' ? <section className="panel"><div className="section-head"><h2>ملفات المريضات</h2><button className="primary compact" onClick={() => setForm({ ...emptyPatient, assigned_doctor_id: user.id })}>+ ملف جديد</button></div><input className="search" placeholder="ابحثي بالاسم أو رقم الملف أو الهاتف" value={query} onChange={e => setQuery(e.target.value)} /><PatientList patients={filteredPatients} members={members} isOwner={isOwner} onOpen={openPatient} onEdit={p => setForm({ ...p })} /></section>
+      : section === 'visits' ? <section className="panel"><h2>الزيارات القادمة</h2><VisitList visits={visits} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section>
+      : section === 'procedures' ? <section className="panel"><h2>سجل الإجراءات</h2><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>الإجراء</th><th>التاريخ</th><th>الطبيب</th></tr></thead><tbody>{procedures.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.procedure_name}</td><td>{dateLabel(x.procedure_date)}</td><td>{members.find(m => m.user_id === x.doctor_id)?.full_name || '—'}</td></tr>)}</tbody></table></div></section>
+      : section === 'finance' && isOwner ? <section className="panel"><h2>الحسابات</h2><div className="stats"><Stat label="إجمالي قيمة الكشوفات والإجراءات" value={money(total) + ' ج.م'} /><Stat label="إجمالي المدفوعات" value={money(paid) + ' ج.م'} /></div><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>النوع</th><th>التفاصيل</th><th>القيمة</th><th>التاريخ</th></tr></thead><tbody>{finance.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.entry_type === 'payment' ? 'دفعة' : x.entry_type === 'procedure' ? 'إجراء' : 'كشف'}</td><td>{x.description || '—'}</td><td>{money(x.amount)} ج.م</td><td>{dateLabel(x.entry_date)}</td></tr>)}</tbody></table></div></section>
+      : <section className="panel"><h2>التقارير</h2><div className="stats"><Stat label="ملفات المريضات" value={patients.length} /><Stat label="الزيارات المسجلة" value={visits.length} /><Stat label="الإجراءات" value={procedures.length} />{isOwner && <Stat label="المدفوعات المسجلة" value={money(paid) + ' ج.م'} />}</div><p className="muted">الأرقام المعروضة تخص السجلات التي يستطيع هذا الحساب الوصول إليها. يمكن طباعة الصفحة من قائمة المتصفح.</p><button className="secondary" onClick={() => window.print()}>طباعة التقرير</button></section>}
     </main>
-  )
+    {form && <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />}
+  </div>
+}
 
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark small">ع</span><div><b>عيادة النساء</b><small>إدارة العيادة</small></div></div>
-        <nav>{menu.map(([id, label]) => <button key={id} className={section === id ? 'nav-item active' : 'nav-item'} onClick={() => setSection(id)}>{label}</button>)}</nav>
-        <button className="logout" onClick={signOut}>تسجيل الخروج</button>
-      </aside>
-      <main className="content">
-        <header><div><p className="eyebrow">لوحة التحكم</p><h1>{menu.find(x => x[0] === section)?.[1]}</h1></div><span className="secure">اتصال بحساب مسجل</span></header>
-        {section === 'dashboard' ? (
-          <div className="welcome panel"><h2>أهلًا بيك في نظام العيادة</h2><p>تم تجهيز الواجهة الأولية. بعد ربط حسابات المالك والطبيبين سنفعّل عرض البيانات حسب الصلاحيات.</p></div>
-        ) : (
-          <div className="panel"><h2>{menu.find(x => x[0] === section)?.[1]}</h2><p>القسم جاهز للربط بالبيانات. لن تظهر أي بيانات قبل تسجيل الحساب وربطه بالدور الصحيح واختبار صلاحياته.</p></div>
-        )}
-        <p className="footnote">نسخة تأسيسية — لا تستخدم مع بيانات مريضات حقيقية قبل اكتمال الاختبارات والمراجعة.</p>
-      </main>
-    </div>
-  )
+function Stat({ label, value }) { return <div className="stat"><small>{label}</small><strong>{value}</strong></div> }
+function PatientList({ patients, members, isOwner, onOpen, onEdit }) {
+  if (!patients.length) return <p className="muted empty">لا توجد ملفات مطابقة حتى الآن.</p>
+  return <div className="table-wrap"><table><thead><tr><th>رقم الملف</th><th>اسم المريضة</th><th>الهاتف</th><th>القسم</th><th>الطبيب</th><th>موعد قادم</th><th></th></tr></thead><tbody>{patients.map(p => <tr key={p.id}><td>{p.file_number}</td><td><button className="text-button" onClick={() => onOpen(p)}>{p.full_name}</button></td><td>{p.phone || '—'}</td><td>{p.section === 'pregnancy' ? 'متابعة حمل' : 'نساء'}</td><td>{members.find(m => m.user_id === p.assigned_doctor_id)?.doctor_name || members.find(m => m.user_id === p.assigned_doctor_id)?.full_name || (isOwner ? '—' : 'ملفك')}</td><td>{dateLabel(p.next_visit_date)}</td><td><button className="secondary small-btn" onClick={() => onEdit(p)}>تعديل</button></td></tr>)}</tbody></table></div>
+}
+function VisitList({ visits, onOpen }) {
+  if (!visits.length) return <p className="muted empty">لا توجد مواعيد مسجلة.</p>
+  return <div className="table-wrap"><table><thead><tr><th>المريضة</th><th>التاريخ</th><th>نوع الزيارة</th><th>موعد المتابعة</th><th></th></tr></thead><tbody>{visits.map(v => <tr key={v.id}><td>{v.patients?.full_name || '—'}</td><td>{dateLabel(v.visit_date)}</td><td>{v.visit_type === 'new' ? 'جديدة' : 'متابعة'}</td><td>{dateLabel(v.next_visit_date)}</td><td><button className="secondary small-btn" onClick={() => onOpen(v)}>فتح الملف</button></td></tr>)}</tbody></table></div>
+}
+function PatientDetails({ patient, detail, isOwner, onBack, onAdd, onUpload, onOpenFile, onDelete }) {
+  return <section className="panel detail-panel"><div className="section-head"><div><button className="text-button" onClick={onBack}>← رجوع للملفات</button><h2>{patient.full_name}</h2><p className="muted">رقم الملف: {patient.file_number} · {patient.section === 'pregnancy' ? 'متابعة حمل' : 'نساء'} · {patient.phone || 'لا يوجد هاتف'}</p></div>{isOwner && <button className="danger" onClick={onDelete}>حذف الملف</button>}</div>
+    <div className="action-row"><button className="primary compact" onClick={() => onAdd('visit')}>+ تسجيل زيارة</button><button className="secondary" onClick={() => onAdd('procedure')}>+ إجراء</button>{isOwner && <button className="secondary" onClick={() => onAdd('finance')}>+ قيد مالي</button>}</div>
+    <div className="detail-grid"><section><h3>الملاحظات</h3><p>{patient.notes || 'لا توجد ملاحظات'}</p><h3>الزيارات السابقة</h3>{detail.visits.map(v => <article className="record" key={v.id}><b>{dateLabel(v.visit_date)} · {v.visit_type === 'new' ? 'جديدة' : 'متابعة'}</b><p>{v.notes || 'بدون ملاحظات'}</p><small>الموعد القادم: {dateLabel(v.next_visit_date)}</small></article>)}</section>
+    <section><h3>الإجراءات</h3>{detail.procedures.map(p => <article className="record" key={p.id}><b>{p.procedure_name}</b><small>{dateLabel(p.procedure_date)}</small><p>{p.details || ''}</p></article>)}<h3>المرفقات</h3><label className="upload-label">إضافة صور أو ملفات<input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" onChange={onUpload} /></label>{detail.attachments.map(a => <button className="file-link" key={a.id} onClick={() => onOpenFile(a)}>{a.file_name} ↗</button>)}</section></div>
+    {isOwner && <section className="finance-detail"><h3>الحسابات</h3>{detail.finance.map(f => <div className="record" key={f.id}><b>{f.entry_type === 'payment' ? 'دفعة' : f.entry_type === 'procedure' ? 'إجراء' : 'كشف'} · {money(f.amount)} ج.م</b><small>{dateLabel(f.entry_date)}</small><p>{f.description || ''}</p></div>)}</section>}
+  </section>
+}
+function Modal({ form, setForm, members, isOwner, onClose, onSubmit, busy }) {
+  const change = (k, v) => setForm(old => ({ ...old, [k]: v }))
+  const field = (label, key, type='text') => <label>{label}<input type={type} value={form[key] || ''} onChange={e => change(key, e.target.value)} /></label>
+  return <div className="modal-backdrop"><form className="modal-card" onSubmit={onSubmit}><div className="section-head"><h2>{form.kind === 'visit' ? 'تسجيل زيارة' : form.kind === 'procedure' ? 'إضافة إجراء' : form.kind === 'finance' ? 'إضافة قيد مالي' : form.id ? 'تعديل ملف' : 'ملف مريضة جديد'}</h2><button type="button" className="text-button" onClick={onClose}>إغلاق ×</button></div>
+    {!form.kind ? <>{field('اسم المريضة','full_name')}{field('رقم الهاتف','phone','tel')}<label>القسم<select value={form.section} onChange={e => change('section',e.target.value)}><option value="pregnancy">متابعة حمل</option><option value="women">نساء</option></select></label>{field('موعد الزيارة القادمة','next_visit_date','date')}<label>ملاحظات<textarea value={form.notes || ''} onChange={e => change('notes',e.target.value)} rows="3" /></label>{isOwner && <label>الطبيب المسؤول<select value={form.assigned_doctor_id || ''} onChange={e => change('assigned_doctor_id',e.target.value)}>{members.filter(m => m.role === 'doctor' && m.is_active).map(m => <option value={m.user_id} key={m.user_id}>{m.doctor_name || m.full_name}</option>)}</select></label>}</>
+    : form.kind === 'visit' ? <>{field('تاريخ الزيارة','visit_date','date')}<label>نوع الزيارة<select value={form.visit_type} onChange={e => change('visit_type',e.target.value)}><option value="new">جديدة</option><option value="follow_up">متابعة</option></select></label>{field('موعد الزيارة القادمة','next_visit_date','date')}<label>ملاحظات الزيارة<textarea rows="4" value={form.notes || ''} onChange={e => change('notes',e.target.value)} /></label></>
+    : form.kind === 'procedure' ? <>{field('اسم الإجراء','procedure_name')}{field('تاريخ الإجراء','procedure_date','date')}<label>التفاصيل<textarea rows="3" value={form.details || ''} onChange={e => change('details',e.target.value)} /></label></>
+    : <><label>نوع القيد<select value={form.entry_type} onChange={e => change('entry_type',e.target.value)}><option value="consultation">كشف</option><option value="procedure">إجراء</option><option value="payment">دفعة</option></select></label>{field('القيمة بالجنيه','amount','number')}{field('التاريخ','entry_date','date')}{field('التفاصيل','description')}</>}
+    <button className="primary" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ'}</button>
+  </form></div>
 }
