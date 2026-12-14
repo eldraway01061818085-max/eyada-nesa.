@@ -314,16 +314,18 @@ function AssistantVoice({ supabase, open, onToggle }) {
       if (data?.error) throw new Error(data.error)
       const answer = data?.reply || 'معلش، الرد ما وصلنيش بشكل واضح. ممكن تعيد السؤال؟'
       if (data?.actionDraft) {
-        const draft = data.actionDraft
+        const previous = pendingAction || {}
+        const draft = Object.fromEntries(Object.entries({ ...previous, ...data.actionDraft }).filter(([, value]) => value !== null && value !== undefined && value !== ''))
         setPendingAction(draft)
         const missing = []
-        if (!draft.doctor_name) missing.push('اسم الطبيب: دكتور مصطفى أو دكتور عمر')
+        if (!draft.patient_name && !draft.file_number) missing.push('اسم المريضة أو رقم ملفها')
+        if (draft.patient_name && !draft.file_number && !draft.section) missing.push('القسم: نساء ولا متابعة حمل')
+        if (!draft.doctor_name) missing.push('اسم الطبيب: دكتور مصطفى ولا دكتور عمر')
         if (!draft.appointment_date) missing.push('تاريخ الحجز')
         if (!draft.appointment_time) missing.push('وقت الحجز')
-        if (!draft.file_number && !draft.patient_name) missing.push('رقم ملف المريضة أو اسمها')
         const draftText = missing.length
-          ? `فهمت إنك عايز تعمل حجز. ناقصني بس: ${missing.join('، ')}. قولهم لي.`
-          : `مراجعة قبل الحفظ: المريضة ${draft.patient_name || 'رقم ملف ' + draft.file_number}، ${draft.doctor_name}، يوم ${draft.appointment_date} الساعة ${draft.appointment_time}. ${draft.patient_name && !draft.file_number ? 'هيتعمل لها ملف جديد.' : ''} لو البيانات صحيحة قول أكد، ولو عايز تلغي قول إلغاء.`
+          ? `تمام، سجلت اللي قلته. محتاج أعرف منك بس: ${missing[0]}؟`
+          : `خليني أراجع معاك: المريضة ${draft.patient_name || 'رقم ملف ' + draft.file_number}، ${draft.patient_name && !draft.file_number ? 'وهيتعمل لها ملف جديد، ' : ''}${draft.section === 'pregnancy' ? 'متابعة حمل' : 'نساء'}، عند ${draft.doctor_name}، يوم ${draft.appointment_date} الساعة ${draft.appointment_time}. لو كله صحيح قول أكد، ولو عايز تلغي قول إلغاء.`
         setReply(draftText)
         speak(draftText)
         const updated = [...nextHistory, { role: 'assistant', content: draftText }].slice(-12)
@@ -347,6 +349,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
   }
 
   const startListening = () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     setVoiceError('')
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!SpeechRecognition) {
@@ -407,7 +410,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
       <p className="voice-reply" dir="rtl">{working ? 'ثواني بفكر في الرد…' : reply}</p>
       {voiceError && <p className="warning">{voiceError}</p>}
       {pendingAction && <div className="action-row"><button className="primary" onClick={() => ask('أكد')} disabled={working}>تأكيد وحفظ</button><button className="secondary" onClick={() => ask('إلغاء')} disabled={working}>إلغاء العملية</button></div>}
-      <button className={listening ? 'danger voice-mic' : 'primary voice-mic'} onClick={startListening} disabled={working}>
+      <button className={listening ? 'danger voice-mic' : 'primary voice-mic'} onClick={startListening} onPointerDown={() => { if ('speechSynthesis' in window) window.speechSynthesis.cancel() }} disabled={working}>
         {working ? 'لحظة…' : listening ? '🎙️ سامعك…' : '🎤 اضغط واتكلم'}
       </button>
       <button className="secondary" onClick={() => speak(reply)} disabled={working}>إعادة سماع الرد</button>
