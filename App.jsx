@@ -152,9 +152,11 @@ export default function App() {
     if (!isOwner) return
     setBusy(true); setError('')
     const { error: e1 } = await supabase.from('appointments').update(patch).eq('id', id)
-    if (e1) setError(e1.message)
-    else { setNotice('تم تحديث حالة الحجز'); await loadData() }
+    if (e1) { setError(e1.message); setBusy(false); return false }
+    setNotice('تم تحديث حالة الحجز')
+    await loadData()
     setBusy(false)
+    return true
   }
 
   async function saveChild(e, kind) {
@@ -276,6 +278,7 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
   const [heard, setHeard] = useState('')
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(null)
+  const [audioConsent, setAudioConsent] = useState(false)
   const recognitionRef = useRef(null)
   const say = text => {
     if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
@@ -351,6 +354,11 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
     setMessage('لم أتعرف على الأمر حرفيًا. لم يتم تنفيذ أي إجراء. استخدم أمرًا من القائمة.')
   }
   const start = () => {
+    if (!audioConsent) {
+      const accepted = window.confirm('للتعرف على الكلام، قد يعالج المتصفح الصوت عبر خدمة خارج الجهاز. لا تذكر أسماء المريضات أو أي تفاصيل طبية. هل توافق على تشغيل الميكروفون؟')
+      if (!accepted) { setMessage('لم يتم تشغيل الميكروفون.'); return }
+      setAudioConsent(true)
+    }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!SpeechRecognition) { setMessage('التعرف الصوتي غير مدعوم في هذا المتصفح. جرّب متصفحًا يدعم Web Speech API.'); return }
     setPending(null); setHeard(''); setMessage('استمع الآن… قل أمرًا واحدًا فقط.')
@@ -375,7 +383,10 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
     setPending(null)
     if (action.kind === 'navigate') onNavigate(action.section)
     else if (action.kind === 'refresh') await onRefresh()
-    else await onUpdate(action.id, action.patch)
+    else {
+      const ok = await onUpdate(action.id, action.patch)
+      if (!ok) { setMessage('لم يكتمل التحديث. راجع رسالة الخطأ.'); return }
+    }
     setMessage('تم إرسال الأمر بعد تأكيدك.')
     say('تم إرسال الأمر')
   }
