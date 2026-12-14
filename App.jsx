@@ -244,6 +244,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
   const [reply, setReply] = useState('أهلاً بيك، أنا مساعدك. اسألني عن أي حاجة أو عن بيانات العيادة.')
   const [voiceError, setVoiceError] = useState('')
   const [history, setHistory] = useState([])
+  const [pendingAction, setPendingAction] = useState(null)
   const recognitionRef = useRef(null)
   const historyRef = useRef([])
 
@@ -267,6 +268,43 @@ function AssistantVoice({ supabase, open, onToggle }) {
     setWorking(true)
     setVoiceError('')
     setHeard(cleanQuestion)
+    const confirmation = /^(أكد|اكد|تأكيد|موافق|احفظ|نفذ|نعم|ايوه|أيوه|تمام)$/i.test(cleanQuestion.replace(/[.!؟?]/g, '').trim())
+    const cancellation = /^(إلغاء|الغاء|لا|مش موافق|وقف)$/i.test(cleanQuestion.replace(/[.!؟?]/g, '').trim())
+    if (pendingAction && cancellation) {
+      setPendingAction(null)
+      setReply('تمام، ألغيت العملية ومفيش أي بيانات اتحفظت.')
+      speak('تمام، ألغيت العملية ومفيش أي بيانات اتحفظت.')
+      setWorking(false)
+      return
+    }
+    if (pendingAction && confirmation) {
+      try {
+        const { data, error: rpcError } = await supabase.rpc('owner_create_patient_and_appointment', {
+          p_doctor_name: pendingAction.doctor_name,
+          p_appointment_date: pendingAction.appointment_date,
+          p_appointment_time: pendingAction.appointment_time,
+          p_file_number: pendingAction.file_number || null,
+          p_patient_name: pendingAction.patient_name || null,
+          p_section: pendingAction.section || 'women',
+          p_notes: pendingAction.notes || null,
+          p_operational_note: pendingAction.operational_note || null
+        })
+        if (rpcError) throw rpcError
+        const successText = data?.patient_created
+          ? `تم إنشاء ملف جديد للمريضة ${data.patient_name} ورقم الملف ${data.file_number}، واتسجل الحجز عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
+          : `تم تسجيل الحجز للمريضة ${data.patient_name}، رقم الملف ${data.file_number}، عند ${data.doctor_name} يوم ${data.appointment_date} الساعة ${String(data.appointment_time).slice(0,5)}.`
+        setPendingAction(null)
+        setReply(successText)
+        speak(successText)
+        const updated = [...historyRef.current, { role: 'user', content: cleanQuestion }, { role: 'assistant', content: successText }].slice(-12)
+        historyRef.current = updated
+        setHistory(updated)
+      } catch (e) {
+        const message = e?.message || 'تعذر حفظ الحجز. راجع البيانات وحاول مرة تانية.'
+        setVoiceError(message); setReply(message); speak(message)
+      } finally { setWorking(false) }
+      return
+    }
     const nextHistory = [...historyRef.current, { role: 'user', content: cleanQuestion }].slice(-12)
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('groq-chat', {
@@ -275,11 +313,29 @@ function AssistantVoice({ supabase, open, onToggle }) {
       if (invokeError) throw invokeError
       if (data?.error) throw new Error(data.error)
       const answer = data?.reply || 'معلش، الرد ما وصلنيش بشكل واضح. ممكن تعيد السؤال؟'
-      const updated = [...nextHistory, { role: 'assistant', content: answer }].slice(-12)
-      historyRef.current = updated
-      setHistory(updated)
-      setReply(answer)
-      speak(answer)
+      if (data?.actionDraft) {
+        const draft = data.actionDraft
+        setPendingAction(draft)
+        const missing = []
+        if (!draft.doctor_name) missing.push('اسم الطبيب: دكتور مصطفى أو دكتور عمر')
+        if (!draft.appointment_date) missing.push('تاريخ الحجز')
+        if (!draft.appointment_time) missing.push('وقت الحجز')
+        if (!draft.file_number && !draft.patient_name) missing.push('رقم ملف المريضة أو اسمها')
+        const draftText = missing.length
+          ? `فهمت إنك عايز تعمل حجز. ناقصني بس: ${missing.join('، ')}. قولهم لي.`
+          : `مراجعة قبل الحفظ: المريضة ${draft.patient_name || 'رقم ملف ' + draft.file_number}، ${draft.doctor_name}، يوم ${draft.appointment_date} الساعة ${draft.appointment_time}. ${draft.patient_name && !draft.file_number ? 'هيتعمل لها ملف جديد.' : ''} لو البيانات صحيحة قول أكد، ولو عايز تلغي قول إلغاء.`
+        setReply(draftText)
+        speak(draftText)
+        const updated = [...nextHistory, { role: 'assistant', content: draftText }].slice(-12)
+        historyRef.current = updated
+        setHistory(updated)
+      } else {
+        const updated = [...nextHistory, { role: 'assistant', content: answer }].slice(-12)
+        historyRef.current = updated
+        setHistory(updated)
+        setReply(answer)
+        speak(answer)
+      }
     } catch (e) {
       const message = e?.message || 'حصلت مشكلة في الاتصال بالمساعد.'
       setVoiceError(message)
@@ -325,6 +381,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
   const resetConversation = () => {
     historyRef.current = []
     setHistory([])
+    setPendingAction(null)
     setHeard('')
     setReply('تمام، بدأنا محادثة جديدة. اتفضل اسألني.')
     setVoiceError('')
@@ -349,6 +406,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
       {heard && <p><b>أنت:</b> {heard}</p>}
       <p className="voice-reply" dir="rtl">{working ? 'ثواني بفكر في الرد…' : reply}</p>
       {voiceError && <p className="warning">{voiceError}</p>}
+      {pendingAction && <div className="action-row"><button className="primary" onClick={() => ask('أكد')} disabled={working}>تأكيد وحفظ</button><button className="secondary" onClick={() => ask('إلغاء')} disabled={working}>إلغاء العملية</button></div>}
       <button className={listening ? 'danger voice-mic' : 'primary voice-mic'} onClick={startListening} disabled={working}>
         {working ? 'لحظة…' : listening ? '🎙️ سامعك…' : '🎤 اضغط واتكلم'}
       </button>
