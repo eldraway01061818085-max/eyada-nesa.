@@ -1,10 +1,10 @@
 import { createClient } from '@supabase/supabase-js'
 import { generateText } from 'ai'
 
-const PRIVATE_TEXT = /(اسم\\s*(المريضة|المريض)|رقم\\s*الملف|ملف\\s*رقم|رقم\\s*(الهاتف|الموبايل)|تشخيص|تحاليل|تحليل|أشعة|روشتة|بيانات\\s*(المريضة|المريض)|تاريخ\\s*مرضي)/i
-const PRIVATE_PHONE = /(?:\\+?20|0)?1[0125]\\d{8}/
-const PRIVATE_EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i
-const LONG_NUMBER = /\\b\\d{7,}\\b/
+const PRIVATE_TEXT = /(اسم\s*(المريضة|المريض)|رقم\s*الملف|ملف\s*رقم|رقم\s*(الهاتف|الموبايل)|تشخيص|تحاليل|تحليل|أشعة|روشتة|بيانات\s*(المريضة|المريض)|تاريخ\s*مرضي)/i
+const PRIVATE_PHONE = /(?:\+?20|0)?1[0125]\d{8}/
+const PRIVATE_EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
+const LONG_NUMBER = /\b\d{7,}\b/
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -14,7 +14,7 @@ export default async function handler(req, res) {
 
   try {
     const authorization = req.headers.authorization || ''
-    const token = authorization.match(/^Bearer\\s+(.+)$/i)?.[1]
+    const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1]
     const supabaseUrl = process.env.VITE_SUPABASE_URL
     const publishableKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY
     if (!token || !supabaseUrl || !publishableKey) {
