@@ -251,16 +251,13 @@ function AssistantVoice({ supabase, open, onToggle }) {
     if (!('speechSynthesis' in window)) return
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'ar-EG'
     const voices = window.speechSynthesis.getVoices()
-    const arabicVoice = voices.find(v => /^ar(-|_)/i.test(v.lang)) || voices.find(v => /arabic|عربي/i.test(v.name))
-    if (arabicVoice) {
-      utterance.voice = arabicVoice
-      utterance.lang = arabicVoice.lang
-    } else {
-      utterance.lang = 'ar-EG'
-    }
-    utterance.rate = 0.9
+    const arabicVoice = voices.find(v => /^ar(-|_)/i.test(v.lang))
+    if (arabicVoice) utterance.voice = arabicVoice
+    utterance.rate = 0.88
     utterance.pitch = 1
+    utterance.volume = 1
     window.speechSynthesis.speak(utterance)
   }
 
