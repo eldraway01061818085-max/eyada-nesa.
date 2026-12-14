@@ -401,10 +401,10 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
 
 function isPrivateVoiceText(value) {
   const text = String(value || '')
-  return /(اسم\\s*(المريضة|المريض)|رقم\\s*الملف|ملف\\s*رقم|رقم\\s*(الهاتف|الموبايل)|تشخيص|تحاليل|تحليل|أشعة|روشتة|بيانات\\s*(المريضة|المريض)|تاريخ\\s*مرضي)/i.test(text)
-    || /(?:\\+?20|0)?1[0125]\\d{8}/.test(text)
-    || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(text)
-    || /\\b\\d{7,}\\b/.test(text)
+  return /(اسم\s*(المريضة|المريض)|رقم\s*الملف|ملف\s*رقم|رقم\s*(الهاتف|الموبايل)|تشخيص|تحاليل|تحليل|أشعة|روشتة|بيانات\s*(المريضة|المريض)|تاريخ\s*مرضي)/i.test(text)
+    || /(?:\+?20|0)?1[0125]\d{8}/.test(text)
+    || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)
+    || /\b\d{7,}\b/.test(text)
 }
 
 function VoiceChatAssistant({ accessToken }) {
