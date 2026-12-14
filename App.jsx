@@ -176,7 +176,7 @@ export default function App() {
       <button className="logout" onClick={() => { setMenuOpen(false); signOut() }}>تسجيل الخروج</button>
     </aside>
     <main className="content">
-      <button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span> القائمة</button>
+      <div className="mobile-topbar"><div className="mobile-brand"><span className="mobile-brand-mark">ع</span><div><strong>عيادة النساء والولادة</strong><small>نظام إدارة العيادة</small></div></div><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span><b>القائمة</b></button></div>
       <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button></div></header>
       {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
