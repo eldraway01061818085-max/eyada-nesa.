@@ -241,36 +241,52 @@ function AssistantVoice({ supabase, open, onToggle }) {
   const [listening, setListening] = useState(false)
   const [working, setWorking] = useState(false)
   const [heard, setHeard] = useState('')
-  const [reply, setReply] = useState('اضغط على الميكروفون واسألني عن مواعيد العيادة.')
+  const [reply, setReply] = useState('أهلاً بيك، أنا مساعدك. اسألني عن أي حاجة أو عن بيانات العيادة.')
   const [voiceError, setVoiceError] = useState('')
+  const [history, setHistory] = useState([])
   const recognitionRef = useRef(null)
+  const historyRef = useRef([])
 
   const speak = text => {
     if (!('speechSynthesis' in window)) return
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = 'ar-EG'
-    utterance.rate = 0.95
+    const voices = window.speechSynthesis.getVoices()
+    const arabicVoice = voices.find(v => /^ar(-|_)/i.test(v.lang)) || voices.find(v => /arabic|عربي/i.test(v.name))
+    if (arabicVoice) {
+      utterance.voice = arabicVoice
+      utterance.lang = arabicVoice.lang
+    } else {
+      utterance.lang = 'ar-EG'
+    }
+    utterance.rate = 0.9
+    utterance.pitch = 1
     window.speechSynthesis.speak(utterance)
   }
 
   const ask = async question => {
-    if (!question.trim()) return
+    const cleanQuestion = String(question || '').trim()
+    if (!cleanQuestion || working) return
     setWorking(true)
     setVoiceError('')
-    setHeard(question)
+    setHeard(cleanQuestion)
+    const nextHistory = [...historyRef.current, { role: 'user', content: cleanQuestion }].slice(-12)
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('groq-chat', {
-        body: { messages: [{ role: 'user', content: question }] }
+        body: { messages: nextHistory }
       })
       if (invokeError) throw invokeError
       if (data?.error) throw new Error(data.error)
-      const answer = data?.reply || 'لم يصلني رد واضح.'
+      const answer = data?.reply || 'معلش، الرد ما وصلنيش بشكل واضح. ممكن تعيد السؤال؟'
+      const updated = [...nextHistory, { role: 'assistant', content: answer }].slice(-12)
+      historyRef.current = updated
+      setHistory(updated)
       setReply(answer)
       speak(answer)
     } catch (e) {
-      const message = e?.message || 'تعذر الاتصال بالمساعد.'
+      const message = e?.message || 'حصلت مشكلة في الاتصال بالمساعد.'
       setVoiceError(message)
+      setReply(message)
       speak(message)
     } finally {
       setWorking(false)
@@ -288,7 +304,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
     const recognition = new SpeechRecognition()
     recognition.lang = 'ar-EG'
     recognition.interimResults = false
-    recognition.maxAlternatives = 1
+    recognition.maxAlternatives = 3
     recognition.onresult = event => {
       const phrase = event.results?.[0]?.[0]?.transcript || ''
       setListening(false)
@@ -296,7 +312,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
     }
     recognition.onerror = event => {
       setListening(false)
-      setVoiceError(event.error === 'not-allowed' ? 'اسمح للمتصفح باستخدام الميكروفون من إعدادات الموقع.' : 'لم أتمكن من سماعك. جرّب مرة أخرى.')
+      setVoiceError(event.error === 'not-allowed' ? 'اسمح للمتصفح باستخدام الميكروفون من إعدادات الموقع.' : 'ماقدرتش أسمعك كويس. جرّب تتكلم تاني.')
     }
     recognition.onend = () => setListening(false)
     recognitionRef.current = recognition
@@ -305,13 +321,25 @@ function AssistantVoice({ supabase, open, onToggle }) {
       setListening(true)
     } catch {
       setListening(false)
-      setVoiceError('الميكروفون مشغول. انتظر لحظة ثم حاول مرة أخرى.')
+      setVoiceError('الميكروفون مشغول. استنى لحظة وجرب تاني.')
     }
   }
 
-  useEffect(() => () => {
-    recognitionRef.current?.stop()
+  const resetConversation = () => {
+    historyRef.current = []
+    setHistory([])
+    setHeard('')
+    setReply('تمام، بدأنا محادثة جديدة. اتفضل اسألني.')
+    setVoiceError('')
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }
+
+  useEffect(() => {
+    if ('speechSynthesis' in window) window.speechSynthesis.getVoices()
+    return () => {
+      recognitionRef.current?.stop()
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    }
   }, [])
 
   return <div className="voice-assistant">
@@ -319,13 +347,13 @@ function AssistantVoice({ supabase, open, onToggle }) {
       {open ? 'إغلاق المساعد الصوتي' : '🎙️ المساعد الصوتي'}
     </button>
     {open && <section className="panel voice-panel" aria-label="المساعد الصوتي">
-      <div className="section-head"><h2>المساعد الصوتي</h2><span className="muted">Groq</span></div>
-      <p className="muted">اسأل بصوتك عن مواعيد اليوم والأيام القادمة وحالة جدول العيادة.</p>
+      <div className="section-head"><h2>مساعد العيادة الذكي</h2><button className="secondary" onClick={resetConversation}>محادثة جديدة</button></div>
+      <p className="muted">اتكلم معايا بالمصري واسألني عن أي حاجة، أو عن ملفات ومواعيد العيادة.</p>
       {heard && <p><b>أنت:</b> {heard}</p>}
-      <p className="voice-reply">{working ? 'جارٍ الاستماع للجدول وتجهيز الرد…' : reply}</p>
+      <p className="voice-reply" dir="rtl">{working ? 'ثواني بفكر في الرد…' : reply}</p>
       {voiceError && <p className="warning">{voiceError}</p>}
       <button className={listening ? 'danger voice-mic' : 'primary voice-mic'} onClick={startListening} disabled={working}>
-        {working ? 'انتظر…' : listening ? '🎙️ أستمع إليك…' : '🎤 اضغط وتحدث'}
+        {working ? 'لحظة…' : listening ? '🎙️ سامعك…' : '🎤 اضغط واتكلم'}
       </button>
       <button className="secondary" onClick={() => speak(reply)} disabled={working}>إعادة سماع الرد</button>
     </section>}
