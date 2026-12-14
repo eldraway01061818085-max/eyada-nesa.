@@ -127,8 +127,7 @@ export default function App() {
       if (!patientId) {
         if (!f.full_name?.trim()) throw new Error('اكتب اسم المريضة')
         if (!f.assigned_doctor_id) throw new Error('اختر الطبيب المسؤول')
-        const { data: created, error: patientError } = await supabase.from('patients').insert({
-          full_name: f.full_name.trim(), phone: f.phone?.trim() || null, section: f.patient_section || 'women',
+        const { data: created, error: patientError } = await supabase.from('patients').insert({          full_name: f.full_name.trim(), phone: f.phone?.trim() || null, section: f.patient_section || 'women',
           assigned_doctor_id: f.assigned_doctor_id, notes: null, next_visit_date: f.appointment_date || null
         }).select('id').single()
         if (patientError) throw patientError
@@ -223,7 +222,7 @@ export default function App() {
     </aside>
     <main className="content">
       <div className="mobile-topbar"><div className="mobile-brand"><span className="mobile-brand-mark">ع</span><div><strong>عيادة النساء والولادة</strong><small>نظام إدارة العيادة</small></div></div><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span><b>القائمة</b></button></div>
-      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button><VoiceAssistant isOwner={isOwner} appointments={appointments} onNavigate={setSection} onRefresh={loadData} onUpdate={updateAppointment} /></div></header>
+      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button><VoiceChatAssistant accessToken={session.access_token} /><VoiceAssistant isOwner={isOwner} appointments={appointments} onNavigate={setSection} onRefresh={loadData} onUpdate={updateAppointment} /></div></header>
       {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
       : section === 'dashboard' ? <><div className="stats"><Stat label="إجمالي ملفات المرضى" value={patients.length} /><Stat label="مواعيد اليوم" value={visitsToday} /><Stat label="الإجراءات المسجلة" value={procedures.length} />{isOwner && <Stat label="إجمالي المقبوضات" value={money(paid) + ' ج.م'} />}</div><section className="panel"><div className="section-head"><h2>مواعيد قادمة</h2><button className="secondary" onClick={() => setSection('visits')}>عرض الكل</button></div><VisitList visits={visits.slice(0, 8)} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section><p className="footnote">احرص على تسجيل الخروج من الأجهزة المشتركة. لا تستخدم بيانات حقيقية قبل إتمام اختبارات الخصوصية والمراجعة المهنية.</p></>
@@ -257,8 +256,7 @@ function AppointmentModal({ form, setForm, patients, members, onClose, onSubmit,
   </form></div>
 }
 function AppointmentList({ appointments, members, isOwner, onOpen, onUpdate }) {
-  if (!appointments.length) return <p className="muted empty">لا توجد حجوزات في هذه القائمة.</p>
-  const statusLabel = a => a.status === 'completed' ? 'انتهت' : a.status === 'cancelled' ? 'ملغي' : a.entered_doctor ? 'دخلت للطبيب' : a.is_paid ? 'تم الدفع' : a.is_arrived ? 'وصلت' : 'محجوز'
+  if (!appointments.length) return <p className="muted empty">لا توجد حجوزات في هذه القائمة.</p>  const statusLabel = a => a.status === 'completed' ? 'انتهت' : a.status === 'cancelled' ? 'ملغي' : a.entered_doctor ? 'دخلت للطبيب' : a.is_paid ? 'تم الدفع' : a.is_arrived ? 'وصلت' : 'محجوز'
   return <div className="table-wrap"><table><thead><tr><th>المريضة</th><th>رقم الملف</th><th>الطبيب</th><th>التاريخ</th><th>الساعة</th><th>الحالة</th><th>إجراءات الاستقبال</th></tr></thead><tbody>{appointments.map(a => <tr key={a.id}>
     <td>{a.patients?.full_name || '—'}</td><td>{a.patients?.file_number || '—'}</td><td>{members.find(m => m.user_id === a.doctor_id)?.doctor_name || members.find(m => m.user_id === a.doctor_id)?.full_name || '—'}</td><td>{dateLabel(a.appointment_date)}</td><td>{a.appointment_time ? String(a.appointment_time).slice(0,5) : '—'}</td><td>{statusLabel(a)}{a.is_paid ? <small className="muted"> · {money(a.payment_amount)} ج.م</small> : null}</td>
     <td><div className="action-row"><button className="text-button" onClick={() => onOpen(a)}>فتح الملف</button>{isOwner && !a.is_arrived && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{is_arrived:true,status:'arrived'})}>تسجيل الوصول ✓</button>}{isOwner && a.is_arrived && !a.is_paid && <button className="secondary small-btn" onClick={() => { const amount = window.prompt('اكتب المبلغ المدفوع بالجنيه'); if (amount === null) return; const value = Number(amount); if (!Number.isFinite(value) || value < 0) { window.alert('اكتب مبلغًا صحيحًا'); return } onUpdate(a.id,{is_paid:true,payment_amount:value,status:'paid'}) }}>تسجيل الدفع ✓</button>}{isOwner && a.is_paid && !a.entered_doctor && <button className="primary small-btn" onClick={() => onUpdate(a.id,{entered_doctor:true,status:'with_doctor'})}>دخول للطبيب</button>}{isOwner && a.entered_doctor && a.status !== 'completed' && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{status:'completed'})}>إنهاء الزيارة</button>}</div></td>
@@ -387,8 +385,7 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
       const ok = await onUpdate(action.id, action.patch)
       if (!ok) { setMessage('لم يكتمل التحديث. راجع رسالة الخطأ.'); return }
     }
-    setMessage('تم إرسال الأمر بعد تأكيدك.')
-    say('تم إرسال الأمر')
+    setMessage('تم إرسال الأمر بعد تأكيدك.')    say('تم إرسال الأمر')
   }
   return <div className="voice-assistant">
     <button type="button" className="voice-start" onClick={listening ? () => recognitionRef.current?.stop() : start} aria-label="تشغيل الأمر الصوتي">{listening ? 'إيقاف الاستماع' : '🎙️ أمر صوتي'}</button>
@@ -398,6 +395,128 @@ function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate
       {pending && <><p className="voice-command"><b>الأمر المفهوم:</b> {pending.label}</p><div className="voice-buttons"><button type="button" className="primary small-btn" onClick={confirm}>تأكيد التنفيذ</button><button type="button" className="secondary small-btn" onClick={() => { setPending(null); setMessage('تم إلغاء الأمر.') }}>إلغاء</button></div></>}
       <small>لا تنفذ الأوامر غير الواضحة. قد يعالج المتصفح الصوت عبر خدمة تعرف خارج الجهاز.</small>
     </div>}
+  </div>
+}
+
+
+function isPrivateVoiceText(value) {
+  const text = String(value || '')
+  return /(اسم\\s*(المريضة|المريض)|رقم\\s*الملف|ملف\\s*رقم|رقم\\s*(الهاتف|الموبايل)|تشخيص|تحاليل|تحليل|أشعة|روشتة|بيانات\\s*(المريضة|المريض)|تاريخ\\s*مرضي)/i.test(text)
+    || /(?:\\+?20|0)?1[0125]\\d{8}/.test(text)
+    || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(text)
+    || /\\b\\d{7,}\\b/.test(text)
+}
+
+function VoiceChatAssistant({ accessToken }) {
+  const [open, setOpen] = useState(false)
+  const [messages, setMessages] = useState([])
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [status, setStatus] = useState('')
+  const recognitionRef = useRef(null)
+  const messagesRef = useRef([])
+  useEffect(() => { messagesRef.current = messages }, [messages])
+  useEffect(() => () => {
+    try { recognitionRef.current?.abort() } catch {}
+    try { window.speechSynthesis?.cancel() } catch {}
+  }, [])
+
+  const speak = value => {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(value)
+    utterance.lang = 'ar-EG'
+    utterance.rate = 1
+    window.speechSynthesis.speak(utterance)
+  }
+
+  const sendMessage = async value => {
+    const content = String(value || '').trim()
+    if (!content || busy) return
+    if (isPrivateVoiceText(content)) {
+      setStatus('لحماية الخصوصية، لا ترسل أسماء أو أرقام ملفات أو أرقام هواتف أو تفاصيل طبية. اسأل عن استخدام البرنامج فقط.')
+      return
+    }
+    const next = [...messagesRef.current, { role: 'user', content }].slice(-8)
+    messagesRef.current = next
+    setMessages(next)
+    setDraft('')
+    setStatus('جارٍ تجهيز الرد…')
+    setBusy(true)
+    try {
+      const response = await fetch('/api/voice-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ messages: next })
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'تعذر الحصول على الرد الآن.')
+      const answer = String(data.text || '').trim()
+      if (!answer) throw new Error('وصل رد فارغ. حاول مرة أخرى.')
+      const updated = [...next, { role: 'assistant', content: answer }].slice(-8)
+      messagesRef.current = updated
+      setMessages(updated)
+      setStatus('')
+      speak(answer)
+    } catch (error) {
+      setStatus(error.message || 'حدث خطأ أثناء الاتصال.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const startListening = () => {
+    if (listening) { recognitionRef.current?.stop(); return }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setStatus('التعرف على الكلام غير متاح في هذا المتصفح. يمكنك الكتابة بدلًا من التحدث.')
+      return
+    }
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'ar-EG'
+    recognition.continuous = false
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+    recognition.onstart = () => { setListening(true); setStatus('استمع الآن…') }
+    recognition.onerror = event => {
+      setListening(false)
+      setStatus(event.error === 'not-allowed' ? 'اسمح للمتصفح باستخدام الميكروفون.' : 'لم أتمكن من سماعك. حاول مرة أخرى.')
+    }
+    recognition.onend = () => setListening(false)
+    recognition.onresult = event => {
+      const spoken = event.results?.[0]?.[0]?.transcript || ''
+      setDraft(spoken)
+      if (isPrivateVoiceText(spoken)) {
+        setStatus('لم يتم إرسال الكلام؛ قد يحتوي على بيانات خاصة أو طبية. استخدم المساعد للأسئلة العامة عن البرنامج فقط.')
+        return
+      }
+      sendMessage(spoken)
+    }
+    recognitionRef.current = recognition
+    try { recognition.start() } catch { setListening(false); setStatus('تعذر تشغيل الميكروفون الآن.') }
+  }
+
+  return <div className="voice-chat">
+    <button type="button" className="voice-chat-trigger" onClick={() => setOpen(value => !value)} aria-expanded={open}>🎧 محادثة صوتية</button>
+    {open && <section className="voice-chat-panel" aria-label="المساعد الصوتي">
+      <div className="voice-chat-heading">
+        <div><b>المساعد الصوتي</b><small>اسأل عن استخدام برنامج العيادة</small></div>
+        <button type="button" className="voice-chat-close" onClick={() => { setOpen(false); recognitionRef.current?.stop(); window.speechSynthesis?.cancel() }} aria-label="إغلاق">×</button>
+      </div>
+      <div className="voice-chat-privacy">ممنوع إدخال أسماء المرضى أو أرقام الملفات أو أي معلومات أو تفاصيل طبية. الرسائل النصية تُرسل لخدمة ذكاء اصطناعي خارج العيادة، ولا يملك المساعد صلاحية قراءة ملفات المرضى.</div>
+      <div className="voice-chat-messages">
+        {messages.length === 0 && <p className="voice-chat-empty">أهلًا! أقدر أساعدك في فهم طريقة استخدام أقسام البرنامج، من غير الاطلاع على بيانات المرضى.</p>}
+        {messages.map((message, index) => <div key={index} className={message.role === 'user' ? 'voice-chat-message user' : 'voice-chat-message assistant'}>{message.content}</div>)}
+      </div>
+      <form className="voice-chat-form" onSubmit={event => { event.preventDefault(); sendMessage(draft) }}>
+        <input value={draft} onChange={event => setDraft(event.target.value)} placeholder="اكتب سؤالك العام…" maxLength={1000} disabled={busy} />
+        <button type="button" className={listening ? 'voice-chat-mic active' : 'voice-chat-mic'} onClick={startListening} disabled={busy}>{listening ? 'إيقاف' : '🎙️'}</button>
+        <button type="submit" className="primary" disabled={busy || !draft.trim()}>{busy ? '…' : 'إرسال'}</button>
+      </form>
+      {status && <p className="voice-chat-status" role="status">{status}</p>}
+      <div className="voice-chat-footer"><button type="button" className="text-button" onClick={() => { setMessages([]); messagesRef.current = []; setDraft(''); setStatus('تم مسح المحادثة من هذه الشاشة.'); window.speechSynthesis?.cancel() }}>مسح المحادثة</button><small>الصوت يتحول إلى نص عبر المتصفح، والرد يُقرأ بصوت الجهاز.</small></div>
+    </section>}
   </div>
 }
 
