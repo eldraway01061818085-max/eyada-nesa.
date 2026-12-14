@@ -222,7 +222,7 @@ export default function App() {
     </aside>
     <main className="content">
       <div className="mobile-topbar"><div className="mobile-brand"><span className="mobile-brand-mark">ع</span><div><strong>عيادة النساء والولادة</strong><small>نظام إدارة العيادة</small></div></div><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span><b>القائمة</b></button></div>
-      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button><VoiceChatAssistant accessToken={session.access_token} /><VoiceAssistant isOwner={isOwner} appointments={appointments} onNavigate={setSection} onRefresh={loadData} onUpdate={updateAppointment} /></div></header>
+      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button><VoiceChatAssistant /><VoiceAssistant isOwner={isOwner} appointments={appointments} onNavigate={setSection} onRefresh={loadData} onUpdate={updateAppointment} /></div></header>
       {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
       : section === 'dashboard' ? <><div className="stats"><Stat label="إجمالي ملفات المرضى" value={patients.length} /><Stat label="مواعيد اليوم" value={visitsToday} /><Stat label="الإجراءات المسجلة" value={procedures.length} />{isOwner && <Stat label="إجمالي المقبوضات" value={money(paid) + ' ج.م'} />}</div><section className="panel"><div className="section-head"><h2>مواعيد قادمة</h2><button className="secondary" onClick={() => setSection('visits')}>عرض الكل</button></div><VisitList visits={visits.slice(0, 8)} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section><p className="footnote">احرص على تسجيل الخروج من الأجهزة المشتركة. لا تستخدم بيانات حقيقية قبل إتمام اختبارات الخصوصية والمراجعة المهنية.</p></>
@@ -409,11 +409,51 @@ function isPrivateVoiceText(value) {
     || /\b\d{7,}\b/.test(text)
 }
 
-function VoiceChatAssistant({ accessToken }) {
+function getLocalVoiceReply(value) {
+  const q = normalizeVoiceText(String(value || '')).toLowerCase()
+  if (isPrivateVoiceText(q) || /(المريضه|المريض|المرضى|ملفات المرضى|ملف مريض)/.test(q)) {
+    return 'لحماية الخصوصية، لا أستقبل أسماء أو أرقام ملفات أو بيانات أو تفاصيل طبية. اسألني عن طريقة استخدام البرنامج فقط.'
+  }
+  if (/(السلام عليكم|اهلا|اهلين|مرحبا|صباح الخير|مساء الخير)/.test(q)) {
+    return 'أهلًا بيك. أقدر أشرح لك طريقة استخدام أقسام البرنامج، مثل الحجوزات وزيارات اليوم والحسابات. اسألني عن القسم اللي محتاجه.'
+  }
+  if (/(الحجوزات|حجز|احجز|موعد)/.test(q)) {
+    return 'قسم الحجوزات من القائمة الجانبية. حساب المالك يقدر يضيف حجزًا جديدًا ويحدد الطبيب والموعد. افتح الحجوزات ثم اضغط على زر حجز جديد.'
+  }
+  if (/(زيارات اليوم|زيارة اليوم)/.test(q)) {
+    return 'افتح قسم زيارات اليوم من القائمة الجانبية لمراجعة الزيارات المسجلة لهذا اليوم.'
+  }
+  if (/(ملفات المرضى|ملف جديد|اضافه ملف|إضافة ملف)/.test(q)) {
+    return 'افتح قسم ملفات المرضى. لإضافة ملف جديد اضغط على زر ملف جديد، ثم أدخل البيانات المطلوبة داخل البرنامج. لا تذكر أي بيانات مريضة هنا في المحادثة.'
+  }
+  if (/(الزيارات|زيارة|متابعه|متابعة)/.test(q)) {
+    return 'قسم الزيارات الطبية المسجلة يعرض الزيارات السابقة. ويمكن فتح الملف من زر فتح الملف داخل قائمة الزيارات.'
+  }
+  if (/(الاجراءات|الإجراءات)/.test(q)) {
+    return 'افتح قسم سجل الإجراءات من القائمة الجانبية لمراجعة الإجراءات المسجلة.'
+  }
+  if (/(الحسابات|الماليه|المالية|فلوس|مقبوضات)/.test(q)) {
+    return 'قسم الحسابات متاح لحساب المالك، ويعرض ملخص المبالغ والسجلات المالية. حساب الطبيب لا تظهر له صفحة الحسابات.'
+  }
+  if (/(حسابي|بيانات الحساب|تسجيل الخروج)/.test(q)) {
+    return 'افتح قسم حسابي من القائمة الجانبية لمراجعة بيانات الحساب أو تسجيل الخروج.'
+  }
+  if (/(تحديث|اعاده تحميل|إعادة تحميل)/.test(q)) {
+    return 'اضغط زر تحديث الموجود أعلى الصفحة لإعادة تحميل بيانات البرنامج.'
+  }
+  if (/(الميكروفون|الصوت|مش سامع|مش شغال)/.test(q)) {
+    return 'اضغط على زر الميكروفون واسمح للمتصفح باستخدامه. لو التعرف على الكلام غير مدعوم، اكتب سؤالك في مربع الكتابة. قد يستخدم المتصفح خدمة خارجية لتحويل الصوت إلى نص.'
+  }
+  if (/(بتعمل ايه|تساعدني|مساعد|تقدر تعمل)/.test(q)) {
+    return 'أنا مساعد إرشادي بسيط داخل البرنامج. أشرح الأقسام وطريقة استخدامها، لكن لا أفتح ملفات ولا أغيّر بيانات ولا أقدم نصائح طبية.'
+  }
+  return 'أقدر أساعدك في الأسئلة الشائعة عن الحجوزات وزيارات اليوم وملفات المرضى والإجراءات والحسابات. جرّب تسألني عن واحد من الأقسام دي. أنا لا أستخدم ذكاءً اصطناعيًا خارجيًا ولا أجيب عن أسئلة عامة خارج المساعدة المحددة.'
+}
+
+function VoiceChatAssistant() {
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState([])
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
   const [listening, setListening] = useState(false)
   const [status, setStatus] = useState('')
   const recognitionRef = useRef(null)
@@ -425,56 +465,50 @@ function VoiceChatAssistant({ accessToken }) {
   }, [])
 
   const speak = value => {
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setStatus('الرد ظهر مكتوبًا، لكن القراءة الصوتية غير مدعومة في هذا المتصفح.')
+      return
+    }
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(value)
     utterance.lang = 'ar-EG'
     utterance.rate = 1
+    utterance.onend = () => {}
     window.speechSynthesis.speak(utterance)
   }
 
-  const sendMessage = async value => {
+  const sendMessage = value => {
     const content = String(value || '').trim()
-    if (!content || busy) return
-    if (isPrivateVoiceText(content)) {
-      setStatus('لحماية الخصوصية، لا ترسل أسماء أو أرقام ملفات أو أرقام هواتف أو تفاصيل طبية. اسأل عن استخدام البرنامج فقط.')
+    if (!content) return
+    if (isPrivateVoiceText(content) || /(المريضه|المريض|المرضى|ملفات المرضى|ملف مريض)/.test(normalizeVoiceText(content))) {
+      setStatus('لم يتم استخدام الكلام. لا تدخل أسماء أو أرقام ملفات أو بيانات أو تفاصيل طبية.')
       return
     }
-    const next = [...messagesRef.current, { role: 'user', content }].slice(-8)
-    messagesRef.current = next
-    setMessages(next)
+    const answer = getLocalVoiceReply(content)
+    const updated = [...messagesRef.current, { role: 'user', content }, { role: 'assistant', content: answer }].slice(-8)
+    messagesRef.current = updated
+    setMessages(updated)
     setDraft('')
-    setStatus('جارٍ تجهيز الرد…')
-    setBusy(true)
-    try {
-      const response = await fetch('/api/voice-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
-        body: JSON.stringify({ messages: next })
-      })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.error || 'تعذر الحصول على الرد الآن.')
-      const answer = String(data.text || '').trim()
-      if (!answer) throw new Error('وصل رد فارغ. حاول مرة أخرى.')
-      const updated = [...next, { role: 'assistant', content: answer }].slice(-8)
-      messagesRef.current = updated
-      setMessages(updated)
-      setStatus('')
-      speak(answer)
-    } catch (error) {
-      setStatus(error.message || 'حدث خطأ أثناء الاتصال.')
-    } finally {
-      setBusy(false)
-    }
+    setStatus('')
+    speak(answer)
   }
 
   const startListening = () => {
-    if (listening) { recognitionRef.current?.stop(); return }
+    if (listening) {
+      try { recognitionRef.current?.stop() } catch {}
+      return
+    }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!SpeechRecognition) {
       setStatus('التعرف على الكلام غير متاح في هذا المتصفح. يمكنك الكتابة بدلًا من التحدث.')
       return
     }
+    const accepted = window.confirm('قد يعالج المتصفح الصوت عبر خدمة التعرف على الكلام التابعة له لتحويله إلى نص. لن نرسل المحادثة إلى خدمة ذكاء اصطناعي، ولا تذكر أي بيانات تخص المريضات. هل تريد تشغيل الميكروفون؟')
+    if (!accepted) {
+      setStatus('لم يتم تشغيل الميكروفون.')
+      return
+    }
+    window.speechSynthesis?.cancel()
     const recognition = new SpeechRecognition()
     recognition.lang = 'ar-EG'
     recognition.continuous = false
@@ -489,39 +523,37 @@ function VoiceChatAssistant({ accessToken }) {
     recognition.onresult = event => {
       const spoken = event.results?.[0]?.[0]?.transcript || ''
       setDraft(spoken)
-      if (isPrivateVoiceText(spoken)) {
-        setStatus('لم يتم إرسال الكلام؛ قد يحتوي على بيانات خاصة أو طبية. استخدم المساعد للأسئلة العامة عن البرنامج فقط.')
-        return
-      }
       sendMessage(spoken)
     }
     recognitionRef.current = recognition
-    try { recognition.start() } catch { setListening(false); setStatus('تعذر تشغيل الميكروفون الآن.') }
+    try { recognition.start() } catch {
+      setListening(false)
+      setStatus('تعذر تشغيل الميكروفون الآن.')
+    }
   }
 
   return <div className="voice-chat">
     <button type="button" className="voice-chat-trigger" onClick={() => setOpen(value => !value)} aria-expanded={open}>🎧 محادثة صوتية</button>
     {open && <section className="voice-chat-panel" aria-label="المساعد الصوتي">
       <div className="voice-chat-heading">
-        <div><b>المساعد الصوتي</b><small>اسأل عن استخدام برنامج العيادة</small></div>
+        <div><b>المساعد الصوتي المجاني</b><small>إرشادات محلية لا تستخدم خدمة ذكاء اصطناعي</small></div>
         <button type="button" className="voice-chat-close" onClick={() => { setOpen(false); recognitionRef.current?.stop(); window.speechSynthesis?.cancel() }} aria-label="إغلاق">×</button>
       </div>
-      <div className="voice-chat-privacy">ممنوع إدخال أسماء المرضى أو أرقام الملفات أو أي معلومات أو تفاصيل طبية. الرسائل النصية تُرسل لخدمة ذكاء اصطناعي خارج العيادة، ولا يملك المساعد صلاحية قراءة ملفات المرضى.</div>
+      <div className="voice-chat-privacy">لا تدخل أسماء المريضات أو أرقام الملفات أو أي بيانات طبية. ردود المساعد محفوظة داخل التطبيق ولا تُرسل إلى خدمة ذكاء اصطناعي. عند استخدام الميكروفون، قد يستخدم المتصفح خدمة خارجية لتحويل الصوت إلى نص.</div>
       <div className="voice-chat-messages">
-        {messages.length === 0 && <p className="voice-chat-empty">أهلًا! أقدر أساعدك في فهم طريقة استخدام أقسام البرنامج، من غير الاطلاع على بيانات المرضى.</p>}
+        {messages.length === 0 && <p className="voice-chat-empty">أهلًا! أقدر أشرح لك طريقة استخدام أقسام البرنامج، من غير الاطلاع على بيانات المرضى.</p>}
         {messages.map((message, index) => <div key={index} className={message.role === 'user' ? 'voice-chat-message user' : 'voice-chat-message assistant'}>{message.content}</div>)}
       </div>
       <form className="voice-chat-form" onSubmit={event => { event.preventDefault(); sendMessage(draft) }}>
-        <input value={draft} onChange={event => setDraft(event.target.value)} placeholder="اكتب سؤالك العام…" maxLength={1000} disabled={busy} />
-        <button type="button" className={listening ? 'voice-chat-mic active' : 'voice-chat-mic'} onClick={startListening} disabled={busy}>{listening ? 'إيقاف' : '🎙️'}</button>
-        <button type="submit" className="primary" disabled={busy || !draft.trim()}>{busy ? '…' : 'إرسال'}</button>
+        <input value={draft} onChange={event => setDraft(event.target.value)} placeholder="اكتب سؤالك عن البرنامج…" maxLength={500} />
+        <button type="button" className={listening ? 'voice-chat-mic active' : 'voice-chat-mic'} onClick={startListening}>{listening ? 'إيقاف' : '🎙️'}</button>
+        <button type="submit" className="primary" disabled={!draft.trim()}>إرسال</button>
       </form>
       {status && <p className="voice-chat-status" role="status">{status}</p>}
-      <div className="voice-chat-footer"><button type="button" className="text-button" onClick={() => { setMessages([]); messagesRef.current = []; setDraft(''); setStatus('تم مسح المحادثة من هذه الشاشة.'); window.speechSynthesis?.cancel() }}>مسح المحادثة</button><small>الصوت يتحول إلى نص عبر المتصفح، والرد يُقرأ بصوت الجهاز.</small></div>
+      <div className="voice-chat-footer"><button type="button" className="text-button" onClick={() => { setMessages([]); messagesRef.current = []; setDraft(''); setStatus('تم مسح المحادثة من هذه الشاشة.'); window.speechSynthesis?.cancel() }}>مسح المحادثة</button><small>الردود محلية، والصوت يتحول إلى نص عبر المتصفح.</small></div>
     </section>}
   </div>
 }
-
 function Stat({ label, value }) { return <div className="stat"><small>{label}</small><strong>{value}</strong></div> }
 function PatientList({ patients, members, isOwner, onOpen, onEdit }) {
   if (!patients.length) return <p className="muted empty">لا توجد ملفات مطابقة حتى الآن.</p>
