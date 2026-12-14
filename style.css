@@ -85,3 +85,13 @@ html,body,#root{width:100%;max-width:100%;overflow-x:hidden}
 
 /* Appointments and reception lists */
 .appointment-actions{display:flex;gap:7px;flex-wrap:wrap}.small-btn{white-space:nowrap}.modal-card .muted{background:#f6f8f8;border-radius:10px;padding:10px}
+
+/* Arabic voice assistant */
+.voice-assistant{position:relative;display:inline-flex;align-items:center}
+.voice-start{border:1px solid #d6b36a;border-radius:11px;background:#102b3a;color:#fff;padding:9px 13px;font-weight:800;white-space:nowrap}
+.voice-panel{position:absolute;z-index:60;top:calc(100% + 9px);left:0;width:min(330px,88vw);padding:13px;border:1px solid #d9e1e4;border-radius:14px;background:#fff;box-shadow:0 12px 35px #102b3a22;color:#172b35}
+.voice-panel p{margin:4px 0 8px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.voice-panel small{display:block;margin-top:9px;color:#7b898f;font-size:11px;line-height:1.6}
+.voice-command{background:#f5f7f8;padding:8px;border-radius:8px}
+.voice-buttons{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:760px){.header-actions{width:100%;flex-wrap:wrap}.voice-panel{left:auto;right:0}}
