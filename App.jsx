@@ -4,7 +4,7 @@ import { supabase, supabaseReady } from './supabase'
 const SECTIONS = [
   ['dashboard', 'الرئيسية'], ['patients', 'ملفات المريضات'],
   ['visits', 'الزيارات القادمة'], ['procedures', 'الإجراءات'],
-  ['finance', 'الحسابات'], ['reports', 'التقارير']
+  ['finance', 'الحسابات'], ['reports', 'التقارير'], ['account', 'حسابي']
 ]
 const today = () => new Date().toISOString().slice(0, 10)
 const money = n => new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(Number(n || 0))
@@ -182,6 +182,7 @@ export default function App() {
       : section === 'visits' ? <section className="panel"><h2>الزيارات القادمة</h2><VisitList visits={visits} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section>
       : section === 'procedures' ? <section className="panel"><h2>سجل الإجراءات</h2><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>الإجراء</th><th>التاريخ</th><th>الطبيب</th></tr></thead><tbody>{procedures.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.procedure_name}</td><td>{dateLabel(x.procedure_date)}</td><td>{members.find(m => m.user_id === x.doctor_id)?.full_name || '—'}</td></tr>)}</tbody></table></div></section>
       : section === 'finance' && isOwner ? <section className="panel"><h2>الحسابات</h2><div className="stats"><Stat label="إجمالي قيمة الكشوفات والإجراءات" value={money(total) + ' ج.م'} /><Stat label="إجمالي المدفوعات" value={money(paid) + ' ج.م'} /></div><div className="table-wrap"><table><thead><tr><th>المريضة</th><th>النوع</th><th>التفاصيل</th><th>القيمة</th><th>التاريخ</th></tr></thead><tbody>{finance.map(x => <tr key={x.id}><td>{x.patients?.full_name || '—'}</td><td>{x.entry_type === 'payment' ? 'دفعة' : x.entry_type === 'procedure' ? 'إجراء' : 'كشف'}</td><td>{x.description || '—'}</td><td>{money(x.amount)} ج.م</td><td>{dateLabel(x.entry_date)}</td></tr>)}</tbody></table></div></section>
+      : section === 'account' ? <section className="panel"><h2>بيانات حسابي</h2><div className="stats"><Stat label="الاسم" value={member.full_name || '—'} /><Stat label="البريد الإلكتروني" value={user.email || '—'} /><Stat label="نوع الحساب" value={isOwner ? 'المالك' : 'طبيب'} /><Stat label="اسم الطبيب" value={member.doctor_name || '—'} /><Stat label="حالة الحساب" value={member.is_active ? 'نشط' : 'غير نشط'} /></div><p className="muted">هذه البيانات تخص الحساب المسجّل حاليًا فقط.</p><div className="action-row"><button className="secondary" onClick={loadData}>تحديث البيانات</button><button className="danger" onClick={signOut}>تسجيل الخروج</button></div></section>
       : <section className="panel"><h2>التقارير</h2><div className="stats"><Stat label="ملفات المريضات" value={patients.length} /><Stat label="الزيارات المسجلة" value={visits.length} /><Stat label="الإجراءات" value={procedures.length} />{isOwner && <Stat label="المدفوعات المسجلة" value={money(paid) + ' ج.م'} />}</div><p className="muted">الأرقام المعروضة تخص السجلات التي يستطيع هذا الحساب الوصول إليها. يمكن طباعة الصفحة من قائمة المتصفح.</p><button className="secondary" onClick={() => window.print()}>طباعة التقرير</button></section>}
     </main>
     {form && <Modal form={form} setForm={setForm} members={members} isOwner={isOwner} onClose={() => setForm(null)} onSubmit={e => form.kind ? saveChild(e, form.kind) : savePatient(e)} busy={busy} />}
