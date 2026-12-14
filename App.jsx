@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, supabaseReady } from './supabase'
 
 const SECTIONS = [
@@ -221,7 +221,7 @@ export default function App() {
     </aside>
     <main className="content">
       <div className="mobile-topbar"><div className="mobile-brand"><span className="mobile-brand-mark">ع</span><div><strong>عيادة النساء والولادة</strong><small>نظام إدارة العيادة</small></div></div><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span><b>القائمة</b></button></div>
-      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button></div></header>
+      <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button><VoiceAssistant isOwner={isOwner} appointments={appointments} onNavigate={setSection} onRefresh={loadData} onUpdate={updateAppointment} /></div></header>
       {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
       : section === 'dashboard' ? <><div className="stats"><Stat label="إجمالي ملفات المريضات" value={patients.length} /><Stat label="مواعيد اليوم" value={visitsToday} /><Stat label="الإجراءات المسجلة" value={procedures.length} />{isOwner && <Stat label="إجمالي المقبوضات" value={money(paid) + ' ج.م'} />}</div><section className="panel"><div className="section-head"><h2>مواعيد قادمة</h2><button className="secondary" onClick={() => setSection('visits')}>عرض الكل</button></div><VisitList visits={visits.slice(0, 8)} onOpen={v => { const p = patients.find(x => x.id === v.patient_id); if (p) openPatient(p) }} /></section><p className="footnote">احرص على تسجيل الخروج من الأجهزة المشتركة. لا تستخدم بيانات حقيقية قبل إتمام اختبارات الخصوصية والمراجعة المهنية.</p></>
@@ -261,6 +261,133 @@ function AppointmentList({ appointments, members, isOwner, onOpen, onUpdate }) {
     <td>{a.patients?.full_name || '—'}</td><td>{a.patients?.file_number || '—'}</td><td>{members.find(m => m.user_id === a.doctor_id)?.doctor_name || members.find(m => m.user_id === a.doctor_id)?.full_name || '—'}</td><td>{dateLabel(a.appointment_date)}</td><td>{a.appointment_time ? String(a.appointment_time).slice(0,5) : '—'}</td><td>{statusLabel(a)}{a.is_paid ? <small className="muted"> · {money(a.payment_amount)} ج.م</small> : null}</td>
     <td><div className="action-row"><button className="text-button" onClick={() => onOpen(a)}>فتح الملف</button>{isOwner && !a.is_arrived && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{is_arrived:true,status:'arrived'})}>تسجيل الوصول ✓</button>}{isOwner && a.is_arrived && !a.is_paid && <button className="secondary small-btn" onClick={() => { const amount = window.prompt('اكتب المبلغ المدفوع بالجنيه'); if (amount === null) return; const value = Number(amount); if (!Number.isFinite(value) || value < 0) { window.alert('اكتب مبلغًا صحيحًا'); return } onUpdate(a.id,{is_paid:true,payment_amount:value,status:'paid'}) }}>تسجيل الدفع ✓</button>}{isOwner && a.is_paid && !a.entered_doctor && <button className="primary small-btn" onClick={() => onUpdate(a.id,{entered_doctor:true,status:'with_doctor'})}>دخول للطبيب</button>}{isOwner && a.entered_doctor && a.status !== 'completed' && <button className="secondary small-btn" onClick={() => onUpdate(a.id,{status:'completed'})}>إنهاء الزيارة</button>}</div></td>
   </tr>)}</tbody></table></div>
+}
+
+
+function normalizeVoiceText(value) {
+  return String(value || '').toLocaleLowerCase('ar-EG')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي')
+    .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[،,.!?؟؛:]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+function VoiceAssistant({ isOwner, appointments, onNavigate, onRefresh, onUpdate }) {
+  const [listening, setListening] = useState(false)
+  const [heard, setHeard] = useState('')
+  const [message, setMessage] = useState('')
+  const [pending, setPending] = useState(null)
+  const recognitionRef = useRef(null)
+  const say = text => {
+    if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.lang = 'ar-EG'
+      window.speechSynthesis.speak(utterance)
+    }
+  }
+  useEffect(() => () => { try { recognitionRef.current?.abort() } catch {} }, [])
+  const interpret = (raw, confidence) => {
+    const text = normalizeVoiceText(raw)
+    setHeard(raw)
+    if (!text) { setMessage('لم أسمع أمرًا واضحًا. جرّب مرة أخرى.'); return }
+    if (typeof confidence === 'number' && confidence > 0 && confidence < 0.78) {
+      setMessage('درجة وضوح الصوت منخفضة؛ لن أنفذ شيئًا. أعد الأمر بوضوح.')
+      return
+    }
+    const pages = [
+      { phrases:['افتح الرئيسية','افتح الصفحه الرئيسيه','اذهب للرئيسيه'], section:'dashboard', label:'فتح الرئيسية' },
+      { phrases:['افتح الحجوزات','اذهب للحجوزات','اعرض الحجوزات'], section:'appointments', label:'فتح الحجوزات' },
+      { phrases:['افتح زيارات اليوم','اعرض زيارات اليوم','اذهب لزيارات اليوم'], section:'todayVisits', label:'فتح زيارات اليوم' },
+      { phrases:['افتح ملفات المريضات','اعرض ملفات المريضات','اذهب لملفات المريضات'], section:'patients', label:'فتح ملفات المريضات' },
+      { phrases:['افتح الزيارات القادمه','افتح الزيارات الطبيه','اذهب للزيارات القادمه'], section:'visits', label:'فتح الزيارات القادمة' },
+      { phrases:['افتح الاجراءات','اذهب للاجراءات'], section:'procedures', label:'فتح الإجراءات' },
+      { phrases:['افتح التقارير','اذهب للتقارير'], section:'reports', label:'فتح التقارير' },
+      { phrases:['افتح حسابي','اذهب لحسابي'], section:'account', label:'فتح حسابي' },
+      { phrases:['افتح الحسابات','اذهب للحسابات'], section:'finance', label:'فتح الحسابات', owner:true }
+    ]
+    const page = pages.find(p => p.phrases.some(x => normalizeVoiceText(x) === text))
+    if (page) {
+      if (page.owner && !isOwner) { setMessage('هذا الأمر متاح للمالك فقط.'); return }
+      setPending({ kind:'navigate', section:page.section, label:page.label })
+      setMessage('راجع الأمر قبل تأكيده.')
+      return
+    }
+    if (['حدث البيانات','تحديث البيانات','اعمل تحديث'].includes(text)) {
+      setPending({ kind:'refresh', label:'تحديث بيانات الشاشة' })
+      setMessage('راجع الأمر قبل تأكيده.')
+      return
+    }
+    const patterns = [
+      { regex:/^سجل وصول ملف رقم (\d+)$/, action:'arrived' },
+      { regex:/^سجل دخول الطبيب ملف رقم (\d+)$/, action:'entered' },
+      { regex:/^سجل دفع ملف رقم (\d+) مبلغ (\d+(?:\.\d{1,2})?)$/, action:'paid' }
+    ]
+    for (const pattern of patterns) {
+      const match = text.match(pattern.regex)
+      if (!match) continue
+      if (!isOwner) { setMessage('أوامر الاستقبال الصوتية متاحة للمالك فقط.'); return }
+      const fileNo = match[1]
+      const matches = appointments.filter(a => a.appointment_date === today() && String(a.patients?.file_number) === fileNo)
+      if (matches.length !== 1) { setMessage(matches.length ? 'رقم الملف له أكثر من حجز اليوم؛ لم يتم تنفيذ شيء.' : 'لا يوجد حجز واحد مطابق لرقم الملف اليوم؛ لم يتم تنفيذ شيء.'); return }
+      const appointment = matches[0]
+      let patch, label
+      if (pattern.action === 'arrived') {
+        if (appointment.is_arrived) { setMessage('الوصول مسجل بالفعل.'); return }
+        patch = { is_arrived:true, status:'arrived' }; label = 'تسجيل وصول الملف رقم '+fileNo
+      } else if (pattern.action === 'entered') {
+        if (!appointment.is_paid || appointment.entered_doctor) { setMessage('لا يمكن تسجيل الدخول للطبيب: تأكد أن الدفع مسجل وأن المريضة لم تدخل بالفعل.'); return }
+        patch = { entered_doctor:true, status:'with_doctor' }; label = 'تسجيل دخول الطبيب للملف رقم '+fileNo
+      } else {
+        const amount = Number(match[2])
+        if (!Number.isFinite(amount) || amount <= 0) { setMessage('المبلغ غير صالح؛ لم يتم تنفيذ شيء.'); return }
+        if (!appointment.is_arrived || appointment.is_paid) { setMessage('لا يمكن تسجيل الدفع قبل الوصول أو لأن الدفع مسجل بالفعل.'); return }
+        patch = { is_paid:true, payment_amount:amount, status:'paid' }
+        label = 'تسجيل دفع '+money(amount)+' جنيه للملف رقم '+fileNo
+      }
+      setPending({ kind:'update', id:appointment.id, patch, label })
+      setMessage('راجع رقم الملف والمبلغ قبل التأكيد.')
+      return
+    }
+    setMessage('لم أتعرف على الأمر حرفيًا. لم يتم تنفيذ أي إجراء. استخدم أمرًا من القائمة.')
+  }
+  const start = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) { setMessage('التعرف الصوتي غير مدعوم في هذا المتصفح. جرّب متصفحًا يدعم Web Speech API.'); return }
+    setPending(null); setHeard(''); setMessage('استمع الآن… قل أمرًا واحدًا فقط.')
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'ar-EG'
+    recognition.continuous = false
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+    recognition.onstart = () => setListening(true)
+    recognition.onerror = event => { setListening(false); setMessage(event.error === 'not-allowed' ? 'اسمح للمتصفح باستخدام الميكروفون لتشغيل الأوامر الصوتية.' : 'تعذر التعرف على الصوت. حاول مرة أخرى.') }
+    recognition.onend = () => setListening(false)
+    recognition.onresult = event => {
+      const result = event.results?.[0]?.[0]
+      interpret(result?.transcript || '', result?.confidence)
+    }
+    recognitionRef.current = recognition
+    try { recognition.start() } catch { setListening(false); setMessage('تعذر تشغيل الميكروفون الآن. حاول مرة أخرى.') }
+  }
+  const confirm = async () => {
+    if (!pending) return
+    const action = pending
+    setPending(null)
+    if (action.kind === 'navigate') onNavigate(action.section)
+    else if (action.kind === 'refresh') await onRefresh()
+    else await onUpdate(action.id, action.patch)
+    setMessage('تم إرسال الأمر بعد تأكيدك.')
+    say('تم إرسال الأمر')
+  }
+  return <div className="voice-assistant">
+    <button type="button" className="voice-start" onClick={listening ? () => recognitionRef.current?.stop() : start} aria-label="تشغيل الأمر الصوتي">{listening ? 'إيقاف الاستماع' : '🎙️ أمر صوتي'}</button>
+    {(message || heard || pending) && <div className="voice-panel" role="status" aria-live="polite">
+      {heard && <p><b>سمعت:</b> {heard}</p>}
+      {message && <p>{message}</p>}
+      {pending && <><p className="voice-command"><b>الأمر المفهوم:</b> {pending.label}</p><div className="voice-buttons"><button type="button" className="primary small-btn" onClick={confirm}>تأكيد التنفيذ</button><button type="button" className="secondary small-btn" onClick={() => { setPending(null); setMessage('تم إلغاء الأمر.') }}>إلغاء</button></div></>}
+      <small>لا تنفذ الأوامر غير الواضحة. قد يعالج المتصفح الصوت عبر خدمة تعرف خارج الجهاز.</small>
+    </div>}
+  </div>
 }
 
 function Stat({ label, value }) { return <div className="stat"><small>{label}</small><strong>{value}</strong></div> }
