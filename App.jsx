@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, supabaseReady } from './supabase'
 
 const SECTIONS = [
@@ -243,7 +243,7 @@ function AssistantVoice({ supabase, open, onToggle }) {
   const [heard, setHeard] = useState('')
   const [reply, setReply] = useState('اضغط على الميكروفون واسألني عن مواعيد العيادة.')
   const [voiceError, setVoiceError] = useState('')
-  const recognitionRef = React.useRef(null)
+  const recognitionRef = useRef(null)
 
   const speak = text => {
     if (!('speechSynthesis' in window)) return
