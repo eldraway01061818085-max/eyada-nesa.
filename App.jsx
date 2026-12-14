@@ -15,6 +15,7 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [member, setMember] = useState(null)
   const [section, setSection] = useState('dashboard')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [patients, setPatients] = useState([])
   const [members, setMembers] = useState([])
   const [visits, setVisits] = useState([])
@@ -169,11 +170,13 @@ export default function App() {
   if (!member) return <main className="login-wrap"><section className="login-card"><h1>الحساب غير مربوط بالعيادة</h1><p>تم تسجيل الدخول، لكن الحساب غير موجود ضمن أعضاء العيادة النشطين. يلزم أن يربطه المالك بالدور الصحيح.</p>{error && <p className="warning">{error}</p>}<button className="primary" onClick={signOut}>تسجيل الخروج</button></section></main>
 
   return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><span className="brand-mark small">ع</span><div><b>عيادة النساء</b><small>{isOwner ? 'حساب المالك' : member.doctor_name || member.full_name}</small></div></div>
-      <nav>{SECTIONS.filter(([id]) => id !== 'finance' || isOwner).map(([id, label]) => <button key={id} className={section === id ? 'nav-item active' : 'nav-item'} onClick={() => { setSection(id); setSelected(null) }}>{label}</button>)}</nav>
-      <button className="logout" onClick={signOut}>تسجيل الخروج</button>
+    {menuOpen && <button className="sidebar-backdrop" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)} />}
+    <aside className={menuOpen ? "sidebar sidebar-open" : "sidebar"}><div className="brand"><span className="brand-mark small">ع</span><div><b>عيادة النساء</b><small>{isOwner ? 'حساب المالك' : member.doctor_name || member.full_name}</small></div><button className="sidebar-close" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)}>×</button></div>
+      <nav>{SECTIONS.filter(([id]) => id !== 'finance' || isOwner).map(([id, label]) => <button key={id} className={section === id ? 'nav-item active' : 'nav-item'} onClick={() => { setSection(id); setSelected(null); setMenuOpen(false) }}>{label}</button>)}</nav>
+      <button className="logout" onClick={() => { setMenuOpen(false); signOut() }}>تسجيل الخروج</button>
     </aside>
     <main className="content">
+      <button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة الجانبية"><span>☰</span> القائمة</button>
       <header><div><p className="eyebrow">نظام إدارة العيادة</p><h1>{selected ? selected.full_name : SECTIONS.find(x => x[0] === section)?.[1]}</h1></div><div className="header-actions"><span className="secure">{isOwner ? 'المالك' : 'طبيب'}</span><button className="secondary" onClick={loadData}>تحديث</button></div></header>
       {error && <p className="alert">{error}</p>}{notice && <p className="success" onClick={() => setNotice('')}>{notice} ×</p>}{busy && <p className="muted">جارٍ تنفيذ الطلب…</p>}
       {selected ? <PatientDetails patient={selected} detail={detail} isOwner={isOwner} onBack={() => setSelected(null)} onAdd={kind => setForm({ kind, visit_date: today(), procedure_date: today(), entry_date: today(), visit_type: 'follow_up', entry_type: 'consultation', amount: '' })} onUpload={uploadFiles} onOpenFile={openAttachment} onDelete={() => deletePatient(selected)} />
