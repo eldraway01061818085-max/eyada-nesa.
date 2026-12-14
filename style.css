@@ -48,3 +48,37 @@ html,body,#root{width:100%;max-width:100%;overflow-x:hidden}
   }
   .menu-toggle:active{transform:scale(.97);box-shadow:0 2px 7px #102b3a25}
 }
+
+/* Branded mobile top bar */
+.mobile-topbar{display:none}
+@media(max-width:760px){
+  .mobile-topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    width:100%;padding:12px 13px;margin:0 0 18px;
+    border:1px solid #294e5c;border-radius:18px;
+    background:linear-gradient(115deg,#173e4d 0%,#102b3a 68%,#0c2532 100%);
+    box-shadow:0 8px 22px #102b3a20;position:relative;overflow:hidden;
+  }
+  .mobile-topbar:after{
+    content:"";position:absolute;left:-22px;top:-35px;width:105px;height:105px;
+    border:1px solid #d6b36a55;border-radius:50%;pointer-events:none;
+  }
+  .mobile-brand{display:flex;align-items:center;gap:10px;min-width:0;color:#fff}
+  .mobile-brand-mark{
+    display:grid;place-items:center;flex:0 0 42px;height:42px;
+    border-radius:13px;background:linear-gradient(145deg,#f0d18c,#c99e4e);
+    color:#102b3a;font-size:24px;font-weight:900;
+    box-shadow:inset 0 1px 0 #fff8;
+  }
+  .mobile-brand strong{display:block;font-size:13px;line-height:1.5;white-space:nowrap}
+  .mobile-brand small{display:block;color:#c5d3d8;font-size:10px;margin-top:2px}
+  .mobile-topbar .menu-toggle{
+    flex:0 0 auto;position:relative;z-index:1;min-height:40px;
+    padding:6px 9px;margin:0;border:1px solid #d6b36a88;
+    border-radius:12px;background:#ffffff12;box-shadow:none;
+    color:#fff;font-size:12px;
+  }
+  .mobile-topbar .menu-toggle span{width:27px;height:27px;font-size:16px}
+  .content>header{margin-top:0}
+}
+@media(min-width:761px){.mobile-topbar{display:none}}
