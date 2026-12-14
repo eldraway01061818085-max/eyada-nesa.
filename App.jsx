@@ -108,6 +108,7 @@ export default function App() {
     try {
       const payload = {
         full_name: fullName,
+        ...(form.id ? {} : { file_number: Number(form.file_number) }),
         phone: String(form.phone || '').trim() || null,
         section: form.section,
         notes: String(form.notes || '').trim() || null,
